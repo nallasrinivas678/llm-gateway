@@ -90,6 +90,17 @@ export function createResumeRoutes(config: Config, service: MatchService | undef
     }
   });
 
+  // Which skills the user's saved jobs ask for and their resume lacks, most often first. No model call.
+  routes.get("/skill-gaps", async (c) => {
+    if (!service) return c.json(notConfigured, 503);
+    try {
+      return c.json(await service.skillGaps(c.get("userId"), c.get("jwt")));
+    } catch (error) {
+      logFailure("resume skill gaps", error);
+      return c.json({ detail: "Couldn't work out your skill gaps." }, 502);
+    }
+  });
+
   routes.get("/matches/:id", async (c) => {
     if (!service) return c.json(notConfigured, 503);
     const id = c.req.param("id");

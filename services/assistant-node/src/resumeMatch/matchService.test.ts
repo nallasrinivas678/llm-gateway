@@ -36,6 +36,7 @@ function fakeStore() {
     }),
     getMatch: vi.fn(),
     listMatches: vi.fn(async () => []),
+    listForGaps: vi.fn(async () => []),
     deleteMatch: vi.fn(async () => {}),
     addVersion: vi.fn(async () => {}),
   };
@@ -158,6 +159,8 @@ describe("resume match service", () => {
     await service.list("u1", "jwt");
     await service.get("u1", "jwt", "m1");
     await service.remove("u1", "jwt", "m1");
+    expect(await service.skillGaps("u1", "jwt")).toEqual({ jobs: 0, gaps: [] });
+    expect(store.listForGaps).toHaveBeenCalled();
     expect(store.listMatches).toHaveBeenCalled();
     expect(store.getMatch).toHaveBeenCalledWith("m1");
     expect(store.deleteMatch).toHaveBeenCalledWith("m1");

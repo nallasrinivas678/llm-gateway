@@ -8,6 +8,7 @@ import { checkFormat, type FormatCheck } from "./formatChecks.js";
 import { MatchNotFoundError, ResumeInputError, VersionConflictError } from "./errors.js";
 import type { MatchStore, MatchSummary, StoredMatch, StoredVersion } from "./matchStore.js";
 import { applyAdditions, roleLines, type AppliedChange, type ConfirmedItem, type SkippedChange, type UnplacedBullet } from "./rewrite.js";
+import { computeSkillGaps, type SkillGapReport } from "./skillGaps.js";
 import { computeScore, keepBest, openGaps, verifyResults, type Requirement, type RequirementResult } from "./scoring.js";
 
 // Asks the model for JSON in the given shape. Kept as a small function so tests can script answers.
@@ -298,6 +299,11 @@ export function createMatchService(deps: MatchServiceDeps) {
 
     async list(userId: string, jwt: string): Promise<MatchSummary[]> {
       return deps.openStore(userId, jwt).listMatches();
+    },
+
+    // Which skills are missing most often across the saved jobs, from results already saved.
+    async skillGaps(userId: string, jwt: string): Promise<SkillGapReport> {
+      return computeSkillGaps(await deps.openStore(userId, jwt).listForGaps());
     },
 
     async remove(userId: string, jwt: string, matchId: string): Promise<void> {

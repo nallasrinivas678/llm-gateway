@@ -34,6 +34,7 @@ const view: MatchView = {
 function fakeService(overrides: Partial<MatchService> = {}) {
   return {
     start: vi.fn(async () => view),
+    skillGaps: vi.fn(async () => ({ jobs: 3, gaps: [{ text: "Kubernetes", kind: "must", missing: 2, partial: 1, met: 0, jobs: 3 }] })),
     list: vi.fn(async () => [{ id: matchId, title: "Job", jobUrl: null, createdAt: "t", latestVersion: 1, latestScore: 100 }]),
     get: vi.fn(async () => ({ id: matchId, title: "Job", jobUrl: null, jobText: "j", requirements: view.requirements, targetScore: 90, createdAt: "t", versions: [{ version: 1, resumeText: "r", score: 100, results: view.results, confirmed: [], createdAt: "t" }] })),
     rewrite: vi.fn(async () => proposal),
@@ -286,6 +287,30 @@ describe("DELETE /resume/matches/:id", () => {
 
   it("answers 503 when the service is not configured", async () => {
     expect((await del(createApp(config, {}))).status).toBe(503);
+  });
+});
+
+describe("GET /resume/skill-gaps", () => {
+  it("requires a login token", async () => {
+    expect((await call(createApp(config, { resumeMatch: fakeService() }), "/resume/skill-gaps", {}, false)).status).toBe(401);
+  });
+
+  it("returns the skills missing most often across the user's jobs, as the caller", async () => {
+    const service = fakeService();
+    const res = await call(createApp(config, { resumeMatch: service }), "/resume/skill-gaps");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ jobs: 3, gaps: [{ text: "Kubernetes", kind: "must", missing: 2, partial: 1, met: 0, jobs: 3 }] });
+    expect(service.skillGaps).toHaveBeenCalledWith(userId, expect.stringMatching(/^[\w-]+\.[\w-]+\.[\w-]+$/));
+  });
+
+  it("hides a failure behind a 502, and answers 503 when not configured", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const service = fakeService({ skillGaps: vi.fn(async () => Promise.reject(new Error("secret internals"))) });
+    const res = await call(createApp(config, { resumeMatch: service }), "/resume/skill-gaps");
+    expect(res.status).toBe(502);
+    expect(JSON.stringify(await res.json())).not.toContain("secret");
+    expect((await call(createApp(config, {}), "/resume/skill-gaps")).status).toBe(503);
+    error.mockRestore();
   });
 });
 
