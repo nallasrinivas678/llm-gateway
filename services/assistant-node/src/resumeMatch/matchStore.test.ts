@@ -121,6 +121,22 @@ describe("Supabase match store", () => {
     ]);
   });
 
+  it("lists each match's requirements with the results of its latest version, and leaves out one with no version", async () => {
+    const rows = [
+      { requirements: [{ id: 1, text: "Go", kind: "must" }], resume_versions: [{ version: 1, results: [{ requirementId: 1, status: "missing", evidence: "" }] }, { version: 2, results: [{ requirementId: 1, status: "met", evidence: "Go" }] }] },
+      { requirements: [{ id: 1, text: "Rust", kind: "nice" }], resume_versions: [] },
+    ];
+    const { client, calls } = fakeSupabase(() => ok(rows));
+    expect(await createSupabaseMatchStore(client, "u1").listForGaps()).toEqual([
+      { requirements: [{ id: 1, text: "Go", kind: "must" }], results: [{ requirementId: 1, status: "met", evidence: "Go" }] },
+    ]);
+    expect(calls[0]).toMatchObject({ table: "resume_matches", op: "select" });
+  });
+
+  it("returns nothing for no rows when listing for the gaps", async () => {
+    expect(await createSupabaseMatchStore(fakeSupabase(() => ok(null)).client, "u1").listForGaps()).toEqual([]);
+  });
+
   it("deletes a match by id as the caller", async () => {
     const { client, calls } = fakeSupabase(() => ok([{ id: "m1" }]));
     await createSupabaseMatchStore(client, "u1").deleteMatch("m1");
@@ -144,5 +160,6 @@ describe("Supabase match store", () => {
     const store = createSupabaseMatchStore(client, "u1");
     await expect(store.getMatch("m1")).rejects.toThrow("PGRST301");
     await expect(store.listMatches()).rejects.toThrow("PGRST301");
+    await expect(store.listForGaps()).rejects.toThrow("PGRST301");
   });
 });

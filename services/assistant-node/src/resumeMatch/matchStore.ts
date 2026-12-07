@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MatchNotFoundError, VersionConflictError } from "./errors.js";
 import type { Requirement, RequirementResult } from "./scoring.js";
+import type { JobForGaps } from "./skillGaps.js";
 
 export interface ConfirmedSkill {
   requirementId: number;
@@ -59,6 +60,9 @@ export interface MatchStore {
   createMatch(match: NewMatch, first: NewVersion): Promise<string>;
   getMatch(matchId: string): Promise<StoredMatch>;
   listMatches(): Promise<MatchSummary[]>;
+  // For each saved match (the 50 most recent): its requirement list and the results of its latest
+  // version, which is all the skill gaps view needs. Matches with no version are left out.
+  listForGaps(): Promise<JobForGaps[]>;
   // Deletes the match and, with it, every version (the foreign key cascades). Throws MatchNotFoundError
   // when there is no such match, or it is someone else's (row-level security hides it).
   deleteMatch(matchId: string): Promise<void>;
@@ -155,6 +159,19 @@ export function createSupabaseMatchStore(client: SupabaseClient, userId: string)
       const { data, error } = await client.from("resume_matches").delete().eq("id", matchId).select("id");
       if (error) throw failed("delete the match", error);
       if (!data || data.length === 0) throw new MatchNotFoundError();
+    },
+
+    async listForGaps() {
+      const { data, error } = await client
+        .from("resume_matches")
+        .select("requirements, resume_versions(version, results)")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw failed("read the matches", error);
+      return (data ?? []).flatMap((row) => {
+        const latest = ((row.resume_versions ?? []) as { version: number; results: RequirementResult[] }[]).sort((a, b) => b.version - a.version)[0];
+        return latest ? [{ requirements: row.requirements as Requirement[], results: latest.results }] : [];
+      });
     },
 
     async listMatches() {
