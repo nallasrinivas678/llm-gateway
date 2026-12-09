@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { extractPages } from "../../src/docQa/pages.js";
 import { makePdf } from "../../src/resumeMatch/pdf.testutil.js";
 import { containsFact } from "../score.js";
-import { datasets } from "./index.js";
+import { allDatasets as datasets } from "./index.js";
 
 // Catches a wrong gold answer before it is blamed on the model.
 describe.each(datasets)("dataset $name", (dataset) => {
@@ -43,5 +43,22 @@ describe("all datasets", () => {
     expect(new Set(all.map((q) => q.id)).size).toBe(all.length);
     for (const type of ["multi-page", "injection", "table-or-number"] as const) expect(all.some((q) => q.type === type), type).toBe(true);
     expect(all.length).toBeGreaterThanOrEqual(30);
+  });
+
+  it("have hard questions of every kind the retrieval report splits by", () => {
+    const all = datasets.flatMap((d) => d.questions);
+    for (const type of ["exact-term", "follow-up"] as const) expect(all.filter((q) => q.type === type).length, type).toBeGreaterThanOrEqual(5);
+    expect(all.filter((q) => q.nearTopic).length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("gives every follow-up a stand-alone version, and nothing else has one", () => {
+    for (const q of datasets.flatMap((d) => d.questions)) {
+      expect(Boolean(q.standalone), q.id).toBe(q.type === "follow-up");
+      if (q.nearTopic) expect(q.type, q.id).toBe("unanswerable");
+    }
+  });
+
+  it("includes long documents (40 pages or more) next to the short ones", () => {
+    expect(datasets.filter((d) => d.pages.length >= 40).map((d) => d.name)).toEqual(["policy", "manual"]);
   });
 });

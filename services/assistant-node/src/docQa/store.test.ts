@@ -106,6 +106,62 @@ describe("Supabase doc store", () => {
     await expect(createSupabaseDocStore(failing.client, "u1").match("d1", [1], 6)).rejects.toThrow("boom");
   });
 
+  it("matchHybrid calls match_chunks_hybrid with the question text and the search settings, and maps the rows", async () => {
+    const rpc = async (name: string, args: Record<string, unknown>) => {
+      expect(name).toBe("match_chunks_hybrid");
+      expect(args).toEqual({ query_embedding: "[1,2]", query_text: "Which form is EX-477?", doc_id: "d1", match_count: 6, candidate_count: 30, rrf_k: 60 });
+      return {
+        data: [
+          { id: "x", chunk_index: 0, page: 7, content: "Form EX-477", similarity: 0.2, via_keyword: true, score: 0.03 },
+          { id: "y", chunk_index: 1, page: 3, content: "other", similarity: 0.8, via_keyword: false, score: 0.016 },
+        ],
+        error: null,
+      };
+    };
+    const { client } = fakeSupabase(() => ok(), { rpc });
+    const options = { count: 6, candidates: 30, rrfK: 60 };
+    expect(await createSupabaseDocStore(client, "u1").matchHybrid("d1", [1, 2], "Which form is EX-477?", options)).toEqual([
+      { page: 7, content: "Form EX-477", similarity: 0.2, viaKeyword: true },
+      { page: 3, content: "other", similarity: 0.8, viaKeyword: false },
+    ]);
+
+    const empty = fakeSupabase(() => ok(), { rpc: async () => ({ data: null, error: null }) });
+    expect(await createSupabaseDocStore(empty.client, "u1").matchHybrid("d1", [1], "q", options)).toEqual([]);
+    const failing = fakeSupabase(() => ok(), { rpc: async () => ({ data: null, error: { message: "boom" } }) });
+    await expect(createSupabaseDocStore(failing.client, "u1").matchHybrid("d1", [1], "q", options)).rejects.toThrow("boom");
+  });
+
+  it("recordAsk inserts one row of numbers and flags for this user, and reports a failure with its code", async () => {
+    const { client, calls } = fakeSupabase(() => ok());
+    const record = {
+      documentId: "d1",
+      startedAt: "2026-12-09T10:00:00.000Z",
+      durationMs: 1200,
+      embedMs: 200,
+      searchMs: 30,
+      answerMs: 900,
+      retrieved: 6,
+      relevant: 4,
+      topSimilarity: 0.81,
+      viaKeyword: 2,
+      hybrid: true,
+      outcome: "answered" as const,
+      flagged: false,
+    };
+    await createSupabaseDocStore(client, "u1").recordAsk(record);
+    expect(calls[0]).toMatchObject({
+      table: "doc_asks",
+      op: "insert",
+      payload: {
+        user_id: "u1", document_id: "d1", started_at: "2026-12-09T10:00:00.000Z", duration_ms: 1200, embed_ms: 200, search_ms: 30, answer_ms: 900,
+        retrieved: 6, relevant: 4, top_similarity: 0.81, via_keyword: 2, hybrid: true, outcome: "answered", flagged: false,
+      },
+    });
+
+    const failing = fakeSupabase(() => ({ data: null, error: { code: "42P01" } }));
+    await expect(createSupabaseDocStore(failing.client, "u1").recordAsk(record)).rejects.toThrow("Could not record the question (42P01)");
+  });
+
   it("saveExchange stores the question and the answer with its sources", async () => {
     const { client, calls } = fakeSupabase(() => ok());
     await createSupabaseDocStore(client, "u1").saveExchange("d1", "Q?", "A (p. 2)", [{ page: 2, snippet: "s" }]);

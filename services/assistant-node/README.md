@@ -273,6 +273,21 @@ Same paths, bodies and status codes as the .NET service, behind the same login. 
 
 How it works: ingest downloads the PDF, reads the text of each page (`unpdf`; hidden characters removed), cuts it into 2400-character chunks with 300 overlap that never cross a page, embeds them (`gemini-embedding-001`, 1536 numbers each) and saves them. A PDF with no text layer, more than 200 pages or over 20 MB fails with a readable message. Ask embeds the question, takes the 6 closest chunks, drops those below similarity 0.55 and, when none is left, answers "I couldn't find that in this document." without calling the model. Otherwise the model answers from those chunks only, citing pages, and only the sources for the pages it cited are returned. The question and answer are saved in `doc_messages` (a failure to save does not lose the answer).
 
+Hybrid search (off by default): with `docQa.hybrid` true the service also searches the chunk text for the question's words (Postgres full text search) and merges that list with the vector search by reciprocal rank fusion (`match_chunks_hybrid`, migration `20261209000000_hybrid_search.sql`; `docQa.candidates` chunks from each search, fusion constant `docQa.rrfK`). It helps a question that names a clause number, a code or a part number. The similarity floor still decides whether to answer (the best cosine among the merged chunks must reach it), and a chunk the keyword search found is kept even when its own cosine is below the floor. The migration must be applied before the setting is switched on; with it off nothing calls the new function. See `RAG_IMPROVEMENT_PLAN.md`.
+
+Excerpts that look like instructions: when a chunk that goes to the model matches the phrase list the chat also uses (`src/chat/injectionScan.ts`: "ignore previous instructions", "forward this to a@b.c", and so on), the message to the model starts with a note that some excerpts look like instructions and are part of the document, not to be followed. The note does not ask the model to report them (it could repeat the text in the answer). The question is flagged in the log and in the record below. Nothing is removed. The injection questions in all five eval documents check that the planted instruction is not obeyed.
+
+A record of each question: with `docQa.recordAsks` true the service writes one row to `doc_asks` per question (migration `20261209000100_doc_asks.sql`, off by default; numbers and flags only, never the question, the answer or the document text): milliseconds spent embedding, searching and answering, chunks found and kept, the best cosine similarity, chunks from the keyword search, hybrid or not, `answered`, `refused` or `error`, and `flagged`. The log line `doc ask` carries the same timings either way. For example, the slowest and the most refused over the last week:
+
+```sql
+select count(*) as questions,
+       round(avg(duration_ms)) as avg_ms, percentile_cont(0.95) within group (order by duration_ms) as p95_ms,
+       round(100.0 * count(*) filter (where outcome = 'refused') / count(*)) as refused_pct,
+       count(*) filter (where flagged) as flagged,
+       count(*) filter (where via_keyword > 0) as found_by_keyword
+from doc_asks where started_at > now() - interval '7 days';
+```
+
 Known limits: the chunks are replaced with a delete and then inserts, not one transaction (a failure leaves the document `failed` and re-running fixes it); the "already running" check is per machine, so keep one Fly machine.
 
 ## Agent evals
@@ -292,7 +307,7 @@ The model tier uses model quota (a full run is about 40 calls), so on the free t
 
 ## PDF Q&A evals
 
-A small, repeatable test of the AI part of PDF Q&A (3 made-up documents, 39 questions in `evals/datasets`). It is a script, not part of `npm test`, because it calls Gemini. The scoring rules, dataset checks and embedding cache are unit tested.
+A small, repeatable test of the AI part of PDF Q&A (5 made-up documents and 84 questions in `evals/datasets`: three short documents, and two long ones, `policy` (48 pages) and `manual` (40 pages), built by code and hard on purpose.) It is a script, not part of `npm test`, because it calls Gemini. The scoring rules, dataset checks and embedding cache are unit tested.
 
 ```bash
 npm run eval -- retrieval
@@ -301,10 +316,15 @@ npm run eval -- retrieval
 Sweeps chunk size (600, 1200, 2400), top-k (4, 6, 8) and similarity floor (0.40 to 0.65) with embeddings only, and prints hit rate, correct refusals and wrongly refused answers. Embeddings are cached in `evals/.cache`, so a re-run costs nothing.
 
 ```bash
-npm run eval -- answer --only lease --max-calls 12
+npm run eval -- report
 ```
 
-Asks the questions through the real prompt and checks each answer in code: required facts present, no forbidden text (the injected instruction), a refusal when the document cannot answer, and the cited pages. It uses the model's daily quota (about 20 calls a day on the free tier), so `--max-calls` stops early and lists what was not run. Options: `--only <dataset>`, `--chunk`, `--topk`, `--floor`. Results are saved in `evals/results` (git-ignored).
+Compares vector, keyword (BM25) and hybrid retrieval side by side, by question type (lookup, exact term, table, multi-page, follow-up, injection) and for unanswerable questions (near topic or off topic), at the service's own settings (`--topk`, `--chunk`, `--floor`, `--candidates`, `--rrfk` to change them; `--set small|hard|all`). It prints hit at K, recall of the first 30 candidates, mean reciprocal rank, wrongly refused answers, the hit rate of follow-ups when given their stand-alone wording, and the share of unanswerable questions refused. Embeddings only (cached, batched, and it waits on a rate limit). The in-memory keyword leg is BM25, not Postgres, so it ranks a little differently from the database function. The numbers of the last recorded run are in `evals/baseline-retrieval.json`. The report compares with it: it prints how each question type moved for the retriever the service uses (`docQa.hybrid` decides; `--retriever` overrides), `--gate` exits 1 when something got worse by more than `--tolerance` (0.02) or when the questions changed so the baseline is stale, and `--update-baseline` records the run as the new baseline (do that on purpose, after reading the report, and commit the file). The embeddings are cached, so the same code gives the same numbers and a drop is a real change, not noise.
+
+```bash
+npm run eval -- answer --only lease --max-calls 12
+
+Add `--ids lease-12,manual-21` to ask particular questions and `--set all` to include the long documents. It asks the questions through the real prompt (including the note for excerpts that look like instructions) and checks each answer in code: required facts present, no forbidden text (the injected instruction), a refusal when the document cannot answer, and the cited pages. It uses the model's daily quota (about 20 calls a day on the free tier), so `--max-calls` stops early and lists what was not run. Options: `--only <dataset>`, `--chunk`, `--topk`, `--floor`. Results are saved in `evals/results` (git-ignored).
 
 ## What is an MCP server here?
 

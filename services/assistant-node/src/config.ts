@@ -88,6 +88,15 @@ export const settingsSchema = z.object({
     // How many chunks to retrieve, and the cosine similarity below which a chunk is not used.
     topK: positiveInt,
     minSimilarity: z.number().min(0).max(1),
+    // Hybrid search: also search by the question's words and merge the two lists (reciprocal rank
+    // fusion). Needs migration 20261209000000_hybrid_search.sql. `candidates` is how many chunks each
+    // search contributes before merging; `rrfK` is the fusion constant.
+    hybrid: z.boolean(),
+    candidates: positiveInt,
+    rrfK: positiveInt,
+    // Keep a record of each question (table doc_asks, numbers only: times, counts, how it ended). Needs
+    // migration 20261209000100_doc_asks.sql.
+    recordAsks: z.boolean(),
     temperature: z.number().min(0).max(2),
     llmTimeoutSeconds: positiveInt,
     llmMaxRetries: z.number().int().min(0),

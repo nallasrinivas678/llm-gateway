@@ -86,6 +86,11 @@ Last updated: 2026-11-18 (tests, CI and deploy workflow added). Branch `srnalla-
 
 ## 6. PDF Q&A (dev)
 
+- [x] RAG improvement R0 and R1 (`RAG_IMPROVEMENT_PLAN.md`): two long hard documents and a retrieval report by question type (`npm run eval -- report`, baseline in `evals/baseline-retrieval.json`), and hybrid search (migration `20261209000000_hybrid_search.sql`, setting `docQa.hybrid`, off).
+- [x] RAG R7 items 1, 2 and 6 (`RAG_IMPROVEMENT_PLAN.md`): a regression gate for the retrieval report (`--gate`, `--update-baseline`), a record of each PDF question (`doc_asks`, setting `docQa.recordAsks`, off), and a note for excerpts that look like instructions plus an injection question in each long document.
+- [ ] **(you)** Apply `20261209000100_doc_asks.sql`, then switch `docQa.recordAsks` on to start keeping the record (until then only the log line has the timings).
+- [ ] **(you)** Apply `20261209000000_hybrid_search.sql`, then switch `docQa.hybrid` on after a live check on a real document. Until then nothing calls the new function.
+
 - [ ] Evaluation set first: 3-4 sample PDFs, about 30 questions with the expected page
 - [x] Ingest: text extraction per page, chunking, embeddings, save (same rules as .NET: 200 pages, 2400-character chunks, 300 overlap). Built and tested with fakes; not yet run against real Supabase and Gemini
 - [x] Ask: question embedding, `match_chunks`, similarity floor 0.55, answer with page citations (built, not yet run live)

@@ -1,12 +1,18 @@
 // Runs the PDF Q&A evals. From services/assistant-node:
 //   npm run eval -- retrieval            sweep chunk size, top-k and similarity floor (embeddings only)
+//   npm run eval -- report               compare vector, keyword and hybrid retrieval by question type (embeddings only)
 //   npm run eval -- answer               ask the questions with the model (uses the daily model quota)
-// Options: --only <dataset>  --chunk <n>  --topk <n>  --floor <n>  --max-calls <n> (answer mode)
+// Options: --only <dataset>  --set small|hard|all (retrieval and report: all; answer: small)
+//          --ids <id,id>  (answer mode: only those questions)
+//          --chunk <n>  --topk <n>  --floor <n>  --candidates <n>  --rrfk <n>  --max-calls <n> (answer mode)
+// report also compares with evals/baseline-retrieval.json: --gate exits 1 if the retriever the service uses
+// (docQa.hybrid; or --retriever vector|hybrid) got worse or the questions changed (--tolerance 0.02),
+// --update-baseline records this run as the new baseline.
 // Reads GOOGLE_API_KEY from the environment (npm run eval loads .env). Never prints it.
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { buildUserMessage, createAnswer, filterRelevant, NOT_FOUND_ANSWER, SYSTEM_PROMPT, sourcesUsed } from "../src/docQa/ask.js";
+import { buildUserMessage, createAnswer, filterRelevant, looksHostile, NOT_FOUND_ANSWER, SYSTEM_PROMPT, sourcesUsed } from "../src/docQa/ask.js";
 import { chunkPage } from "../src/docQa/chunker.js";
 import { createEmbedder } from "../src/docQa/embeddings.js";
 import { extractPages } from "../src/docQa/pages.js";
@@ -14,12 +20,14 @@ import { loadSettings } from "../src/config.js";
 import { isQuotaError } from "../src/resumeMatch/generate.js";
 import { makePdf } from "../src/resumeMatch/pdf.testutil.js";
 import { withDiskCache } from "./cache.js";
-import { datasets } from "./datasets/index.js";
+import { allDatasets, datasets, hardDatasets } from "./datasets/index.js";
+import { compareToBaseline, formatChange, regressions, settingsDifferences, type Baseline } from "./gate.js";
+import { RETRIEVERS, retrieve, rowFor, summarizeByType, type ReportRow, type RetrieverName, type TypeSummary } from "./retrieval.js";
 import { rankChunks, reciprocalRank, retrievalOutcome, scoreAnswer, summarizeAnswers, summarizeRetrieval, type AnswerScore, cosine } from "./score.js";
 import type { EvalDataset, EvalQuestion } from "./types.js";
 
 const args = process.argv.slice(2);
-const mode = args[0] === "answer" ? "answer" : "retrieval";
+const mode = args[0] === "answer" ? "answer" : args[0] === "report" ? "report" : "retrieval";
 const flag = (name: string) => {
   const at = args.indexOf(`--${name}`);
   return at >= 0 ? args[at + 1] : undefined;
@@ -33,9 +41,14 @@ const embed = withDiskCache(
   createEmbedder({ apiKey, model: settings.embeddingModel, dimensions: settings.embeddingDimensions, timeoutSeconds: settings.embeddingTimeoutSeconds }),
   new URL("./.cache/embeddings.json", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
   `${settings.embeddingModel}/${settings.embeddingDimensions}`,
+  // Small batches with pauses, and a wait-and-retry on a rate limit: the long documents are a few hundred chunks.
+  { batchSize: 12, pauseMs: 3000 },
 );
 
-const chosen = datasets.filter((d) => !flag("only") || d.name === flag("only"));
+// The answer eval costs model calls, so it keeps to the three short documents unless told otherwise.
+const setName = flag("set") ?? (mode === "answer" ? "small" : "all");
+const pool = setName === "small" ? datasets : setName === "hard" ? hardDatasets : allDatasets;
+const chosen = pool.filter((d) => !flag("only") || d.name === flag("only"));
 if (chosen.length === 0) throw new Error(`No dataset called ${flag("only")}.`);
 
 const pct = (n: number) => `${(n * 100).toFixed(0)}%`.padStart(4);
@@ -93,6 +106,99 @@ async function retrievalSweep() {
   save("retrieval", { rows });
 }
 
+const ratioText = (n: number | undefined) => (n === undefined ? "    " : pct(n));
+
+function printSummary(title: string, summary: TypeSummary[]) {
+  console.log(`\n${title}`);
+  console.log("group                      n | hit@K  cand@N  MRR   wrongly-refused | standalone hit | refused");
+  for (const s of summary) {
+    const answerable = s.hit !== undefined;
+    console.log(
+      `${s.group.padEnd(26)} ${String(s.n).padStart(2)} | ${answerable ? `${pct(s.hit!)}   ${pct(s.inCandidates!)}    ${s.mrr!.toFixed(2)}   ${pct(s.wronglyRefused!)}` : "                                 "}` +
+        `          | ${ratioText(s.standaloneHit)}           | ${ratioText(s.refused)}`,
+    );
+  }
+}
+
+// Vector, keyword and hybrid retrieval side by side, by question type, at the settings given (or the
+// service's own). Embeddings only (cached), so it costs no model calls.
+async function report() {
+  const options = {
+    topK: Number(flag("topk") ?? settings.topK),
+    candidates: Number(flag("candidates") ?? 30),
+    rrfK: Number(flag("rrfk") ?? 60),
+    floor: Number(flag("floor") ?? settings.minSimilarity),
+  };
+  const chunkChars = Number(flag("chunk") ?? settings.chunkChars);
+
+  const questions = chosen.flatMap((d) => d.questions);
+  const texts = [...new Set([...questions.map((q) => q.question), ...questions.flatMap((q) => (q.standalone ? [q.standalone] : []))])];
+  const vectors = new Map(texts.map((t, i) => [t, i] as const));
+  const embedded = await embed(texts, "RETRIEVAL_QUERY");
+  const vectorOf = (text: string) => embedded[vectors.get(text)!]!;
+
+  const rows: Record<RetrieverName, { row: ReportRow; dataset: string }[]> = { vector: [], keyword: [], hybrid: [] };
+  for (const dataset of chosen) {
+    const chunks = await embeddedChunks(dataset, chunkChars);
+    for (const question of dataset.questions) {
+      for (const name of RETRIEVERS) {
+        const retrieved = retrieve(name, chunks, vectorOf(question.question), question.question, options);
+        const standalone = question.standalone ? retrieve(name, chunks, vectorOf(question.standalone), question.standalone, options) : undefined;
+        rows[name].push({ row: rowFor(name, question, retrieved, standalone), dataset: dataset.name });
+      }
+    }
+  }
+
+  console.log(`\nRetrieval report over ${chosen.map((d) => d.name).join(", ")} (${questions.length} questions)`);
+  console.log(`chunk ${chunkChars}, K ${options.topK}, candidates ${options.candidates}, RRF k ${options.rrfK}, floor ${options.floor}`);
+  const hardNames = new Set(hardDatasets.map((d) => d.name));
+  const summaries: Record<string, TypeSummary[]> = {};
+  for (const name of RETRIEVERS) {
+    summaries[name] = summarizeByType(rows[name].map((r) => r.row));
+    printSummary(`${name.toUpperCase()} - all documents`, summaries[name]);
+    const hard = rows[name].filter((r) => hardNames.has(r.dataset)).map((r) => r.row);
+    if (hard.length > 0 && hard.length < rows[name].length) {
+      summaries[`${name}-hard`] = summarizeByType(hard);
+      printSummary(`${name.toUpperCase()} - long documents only`, summaries[`${name}-hard`]);
+    }
+  }
+  const documents = chosen.map((d) => d.name);
+  save("report", { options, chunkChars, documents, summaries });
+  compareWithBaseline({ options, chunkChars, documents, summaries });
+}
+
+const baselineFile = fileURLToPath(new URL("./baseline-retrieval.json", import.meta.url));
+
+// Prints how this run differs from the committed baseline, and with --gate sets a failing exit code
+// when the retriever the service uses got worse (or the questions changed, so the baseline is stale).
+function compareWithBaseline(run: { options: { topK: number; candidates: number; rrfK: number; floor: number }; chunkChars: number; documents: string[]; summaries: Baseline["summaries"] }) {
+  if (args.includes("--update-baseline")) {
+    writeFileSync(baselineFile, JSON.stringify(run, null, 2));
+    console.log(`\nBaseline updated: ${baselineFile}`);
+    return;
+  }
+  if (!existsSync(baselineFile)) {
+    console.log("\nNo baseline to compare with (use --update-baseline to record this run).");
+    return;
+  }
+  const baseline = JSON.parse(readFileSync(baselineFile, "utf8")) as Baseline;
+  const active = flag("retriever") ?? (settings.hybrid ? "hybrid" : "vector");
+  console.log(`\nChange since the baseline (the ${active} retriever, which is what the service uses):`);
+  const differences = settingsDifferences(run, baseline);
+  if (differences.length > 0) console.log(`  The settings differ from the baseline's, so this is only a guide:\n    ${differences.join("\n    ")}`);
+  const { changes, notComparable } = compareToBaseline(run.summaries, baseline, [active, `${active}-hard`]);
+  if (changes.length === 0) console.log("  no change");
+  for (const change of changes) console.log(`  ${formatChange(change)}`);
+  for (const note of notComparable) console.log(`  not compared: ${note}`);
+
+  const worse = regressions(changes, Number(flag("tolerance") ?? 0.02));
+  if (!args.includes("--gate")) return;
+  if (worse.length > 0) console.log(`\nGATE FAILED: ${worse.length} measure(s) got worse.`);
+  else if (notComparable.length > 0) console.log("\nGATE FAILED: the questions changed, so the baseline is stale (run with --update-baseline after checking the report).");
+  else console.log("\nGate passed: nothing got worse.");
+  if (worse.length > 0 || notComparable.length > 0) process.exitCode = 1;
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function answerRun() {
@@ -100,6 +206,8 @@ async function answerRun() {
   const topK = Number(flag("topk") ?? settings.topK);
   const floor = Number(flag("floor") ?? settings.minSimilarity);
   const maxCalls = Number(flag("max-calls") ?? 12);
+  // --ids lease-12,manual-21 asks only those questions.
+  const ids = flag("ids")?.split(",");
   const model = createAnswer(
     new ChatGoogleGenerativeAI({ apiKey: apiKey!, model: loadSettings().chat.model, temperature: settings.temperature, maxRetries: 0 }),
     { timeoutSeconds: settings.llmTimeoutSeconds, maxRetries: 0 },
@@ -115,6 +223,7 @@ async function answerRun() {
     const chunks = await embeddedChunks(dataset, chunkChars);
     const queryVectors = await embed(dataset.questions.map((q) => q.question), "RETRIEVAL_QUERY");
     for (const [i, question] of dataset.questions.entries()) {
+      if (ids && !ids.includes(question.id)) continue;
       const relevant = filterRelevant(rankChunks(chunks, queryVectors[i]!, topK, 0).map((c) => ({ page: c.page, content: c.content, similarity: c.similarity })), floor);
       let answer = NOT_FOUND_ANSWER;
       const started = Date.now();
@@ -126,7 +235,7 @@ async function answerRun() {
         if (calls > 0) await sleep(5000);
         try {
           calls++;
-          answer = (await model(SYSTEM_PROMPT, buildUserMessage(question.question, relevant))).trim();
+          answer = (await model(SYSTEM_PROMPT, buildUserMessage(question.question, relevant, looksHostile(relevant)))).trim();
         } catch (error) {
           stopped = isQuotaError(error) ? "the model's usage limit was reached" : `a model call failed (${error instanceof Error ? error.message.slice(0, 80) : "unknown"})`;
           notRun.push(question.id);
@@ -154,4 +263,4 @@ function save(kind: string, data: unknown) {
   console.log(`\nSaved ${file}`);
 }
 
-await (mode === "answer" ? answerRun() : retrievalSweep());
+await (mode === "answer" ? answerRun() : mode === "report" ? report() : retrievalSweep());
