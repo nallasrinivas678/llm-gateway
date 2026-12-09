@@ -18,6 +18,26 @@ export interface RetrievedChunk {
   viaKeyword?: boolean;
 }
 
+// What is kept about one question (table doc_asks): numbers and flags only, never the question or the answer.
+export interface AskRecord {
+  documentId: string;
+  startedAt: string;
+  durationMs: number;
+  embedMs: number;
+  searchMs: number;
+  answerMs: number;
+  // Chunks found, and chunks kept after the similarity floor.
+  retrieved: number;
+  relevant: number;
+  // Null when nothing was found.
+  topSimilarity: number | null;
+  viaKeyword: number;
+  hybrid: boolean;
+  outcome: "answered" | "refused" | "error";
+  // An excerpt that went to the model looked like instructions to an assistant.
+  flagged: boolean;
+}
+
 export interface HybridOptions {
   // How many chunks to return, how many each search contributes before they are merged, and the fusion constant.
   count: number;
@@ -43,6 +63,7 @@ export interface DocStore {
   // Vector search and keyword search on the question's words, merged (reciprocal rank fusion). Best first.
   matchHybrid(documentId: string, embedding: number[], queryText: string, options: HybridOptions): Promise<RetrievedChunk[]>;
   saveExchange(documentId: string, question: string, answer: string, sources: AskSource[]): Promise<void>;
+  recordAsk(record: AskRecord): Promise<void>;
 }
 
 const failed = (what: string, error: { code?: string; message?: string } | null) => new Error(`Could not ${what} (${error?.code ?? error?.message ?? "unknown"})`);
@@ -133,6 +154,26 @@ export function createSupabaseDocStore(client: SupabaseClient, userId: string): 
         similarity: r.similarity,
         viaKeyword: r.via_keyword,
       }));
+    },
+
+    async recordAsk(record) {
+      const { error } = await client.from("doc_asks").insert({
+        user_id: userId,
+        document_id: record.documentId,
+        started_at: record.startedAt,
+        duration_ms: record.durationMs,
+        embed_ms: record.embedMs,
+        search_ms: record.searchMs,
+        answer_ms: record.answerMs,
+        retrieved: record.retrieved,
+        relevant: record.relevant,
+        top_similarity: record.topSimilarity,
+        via_keyword: record.viaKeyword,
+        hybrid: record.hybrid,
+        outcome: record.outcome,
+        flagged: record.flagged,
+      });
+      if (error) throw failed("record the question", error);
     },
 
     async saveExchange(documentId, question, answer, sources) {

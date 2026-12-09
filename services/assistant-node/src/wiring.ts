@@ -89,7 +89,7 @@ function buildDocQa(config: Config): DocServices | undefined {
         new ChatGoogleGenerativeAI({ apiKey: GOOGLE_API_KEY, model: config.settings.chat.model, temperature: settings.temperature, maxRetries: 0 }),
         { timeoutSeconds: settings.llmTimeoutSeconds, maxRetries: settings.llmMaxRetries },
       ),
-      settings: { topK: settings.topK, minSimilarity: settings.minSimilarity, hybrid: settings.hybrid, candidates: settings.candidates, rrfK: settings.rrfK },
+      settings: { topK: settings.topK, minSimilarity: settings.minSimilarity, hybrid: settings.hybrid, candidates: settings.candidates, rrfK: settings.rrfK, recordAsks: settings.recordAsks },
     }),
   };
 }

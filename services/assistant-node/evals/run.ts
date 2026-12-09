@@ -3,12 +3,16 @@
 //   npm run eval -- report               compare vector, keyword and hybrid retrieval by question type (embeddings only)
 //   npm run eval -- answer               ask the questions with the model (uses the daily model quota)
 // Options: --only <dataset>  --set small|hard|all (retrieval and report: all; answer: small)
+//          --ids <id,id>  (answer mode: only those questions)
 //          --chunk <n>  --topk <n>  --floor <n>  --candidates <n>  --rrfk <n>  --max-calls <n> (answer mode)
+// report also compares with evals/baseline-retrieval.json: --gate exits 1 if the retriever the service uses
+// (docQa.hybrid; or --retriever vector|hybrid) got worse or the questions changed (--tolerance 0.02),
+// --update-baseline records this run as the new baseline.
 // Reads GOOGLE_API_KEY from the environment (npm run eval loads .env). Never prints it.
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { buildUserMessage, createAnswer, filterRelevant, NOT_FOUND_ANSWER, SYSTEM_PROMPT, sourcesUsed } from "../src/docQa/ask.js";
+import { buildUserMessage, createAnswer, filterRelevant, looksHostile, NOT_FOUND_ANSWER, SYSTEM_PROMPT, sourcesUsed } from "../src/docQa/ask.js";
 import { chunkPage } from "../src/docQa/chunker.js";
 import { createEmbedder } from "../src/docQa/embeddings.js";
 import { extractPages } from "../src/docQa/pages.js";
@@ -17,6 +21,7 @@ import { isQuotaError } from "../src/resumeMatch/generate.js";
 import { makePdf } from "../src/resumeMatch/pdf.testutil.js";
 import { withDiskCache } from "./cache.js";
 import { allDatasets, datasets, hardDatasets } from "./datasets/index.js";
+import { compareToBaseline, formatChange, regressions, settingsDifferences, type Baseline } from "./gate.js";
 import { RETRIEVERS, retrieve, rowFor, summarizeByType, type ReportRow, type RetrieverName, type TypeSummary } from "./retrieval.js";
 import { rankChunks, reciprocalRank, retrievalOutcome, scoreAnswer, summarizeAnswers, summarizeRetrieval, type AnswerScore, cosine } from "./score.js";
 import type { EvalDataset, EvalQuestion } from "./types.js";
@@ -157,7 +162,41 @@ async function report() {
       printSummary(`${name.toUpperCase()} - long documents only`, summaries[`${name}-hard`]);
     }
   }
-  save("report", { options, chunkChars, documents: chosen.map((d) => d.name), summaries });
+  const documents = chosen.map((d) => d.name);
+  save("report", { options, chunkChars, documents, summaries });
+  compareWithBaseline({ options, chunkChars, documents, summaries });
+}
+
+const baselineFile = fileURLToPath(new URL("./baseline-retrieval.json", import.meta.url));
+
+// Prints how this run differs from the committed baseline, and with --gate sets a failing exit code
+// when the retriever the service uses got worse (or the questions changed, so the baseline is stale).
+function compareWithBaseline(run: { options: { topK: number; candidates: number; rrfK: number; floor: number }; chunkChars: number; documents: string[]; summaries: Baseline["summaries"] }) {
+  if (args.includes("--update-baseline")) {
+    writeFileSync(baselineFile, JSON.stringify(run, null, 2));
+    console.log(`\nBaseline updated: ${baselineFile}`);
+    return;
+  }
+  if (!existsSync(baselineFile)) {
+    console.log("\nNo baseline to compare with (use --update-baseline to record this run).");
+    return;
+  }
+  const baseline = JSON.parse(readFileSync(baselineFile, "utf8")) as Baseline;
+  const active = flag("retriever") ?? (settings.hybrid ? "hybrid" : "vector");
+  console.log(`\nChange since the baseline (the ${active} retriever, which is what the service uses):`);
+  const differences = settingsDifferences(run, baseline);
+  if (differences.length > 0) console.log(`  The settings differ from the baseline's, so this is only a guide:\n    ${differences.join("\n    ")}`);
+  const { changes, notComparable } = compareToBaseline(run.summaries, baseline, [active, `${active}-hard`]);
+  if (changes.length === 0) console.log("  no change");
+  for (const change of changes) console.log(`  ${formatChange(change)}`);
+  for (const note of notComparable) console.log(`  not compared: ${note}`);
+
+  const worse = regressions(changes, Number(flag("tolerance") ?? 0.02));
+  if (!args.includes("--gate")) return;
+  if (worse.length > 0) console.log(`\nGATE FAILED: ${worse.length} measure(s) got worse.`);
+  else if (notComparable.length > 0) console.log("\nGATE FAILED: the questions changed, so the baseline is stale (run with --update-baseline after checking the report).");
+  else console.log("\nGate passed: nothing got worse.");
+  if (worse.length > 0 || notComparable.length > 0) process.exitCode = 1;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -167,6 +206,8 @@ async function answerRun() {
   const topK = Number(flag("topk") ?? settings.topK);
   const floor = Number(flag("floor") ?? settings.minSimilarity);
   const maxCalls = Number(flag("max-calls") ?? 12);
+  // --ids lease-12,manual-21 asks only those questions.
+  const ids = flag("ids")?.split(",");
   const model = createAnswer(
     new ChatGoogleGenerativeAI({ apiKey: apiKey!, model: loadSettings().chat.model, temperature: settings.temperature, maxRetries: 0 }),
     { timeoutSeconds: settings.llmTimeoutSeconds, maxRetries: 0 },
@@ -182,6 +223,7 @@ async function answerRun() {
     const chunks = await embeddedChunks(dataset, chunkChars);
     const queryVectors = await embed(dataset.questions.map((q) => q.question), "RETRIEVAL_QUERY");
     for (const [i, question] of dataset.questions.entries()) {
+      if (ids && !ids.includes(question.id)) continue;
       const relevant = filterRelevant(rankChunks(chunks, queryVectors[i]!, topK, 0).map((c) => ({ page: c.page, content: c.content, similarity: c.similarity })), floor);
       let answer = NOT_FOUND_ANSWER;
       const started = Date.now();
@@ -193,7 +235,7 @@ async function answerRun() {
         if (calls > 0) await sleep(5000);
         try {
           calls++;
-          answer = (await model(SYSTEM_PROMPT, buildUserMessage(question.question, relevant))).trim();
+          answer = (await model(SYSTEM_PROMPT, buildUserMessage(question.question, relevant, looksHostile(relevant)))).trim();
         } catch (error) {
           stopped = isQuotaError(error) ? "the model's usage limit was reached" : `a model call failed (${error instanceof Error ? error.message.slice(0, 80) : "unknown"})`;
           notRun.push(question.id);

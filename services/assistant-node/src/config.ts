@@ -94,6 +94,9 @@ export const settingsSchema = z.object({
     hybrid: z.boolean(),
     candidates: positiveInt,
     rrfK: positiveInt,
+    // Keep a record of each question (table doc_asks, numbers only: times, counts, how it ended). Needs
+    // migration 20261209000100_doc_asks.sql.
+    recordAsks: z.boolean(),
     temperature: z.number().min(0).max(2),
     llmTimeoutSeconds: positiveInt,
     llmMaxRetries: z.number().int().min(0),

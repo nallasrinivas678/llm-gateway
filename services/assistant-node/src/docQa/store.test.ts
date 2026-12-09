@@ -131,6 +131,37 @@ describe("Supabase doc store", () => {
     await expect(createSupabaseDocStore(failing.client, "u1").matchHybrid("d1", [1], "q", options)).rejects.toThrow("boom");
   });
 
+  it("recordAsk inserts one row of numbers and flags for this user, and reports a failure with its code", async () => {
+    const { client, calls } = fakeSupabase(() => ok());
+    const record = {
+      documentId: "d1",
+      startedAt: "2026-12-09T10:00:00.000Z",
+      durationMs: 1200,
+      embedMs: 200,
+      searchMs: 30,
+      answerMs: 900,
+      retrieved: 6,
+      relevant: 4,
+      topSimilarity: 0.81,
+      viaKeyword: 2,
+      hybrid: true,
+      outcome: "answered" as const,
+      flagged: false,
+    };
+    await createSupabaseDocStore(client, "u1").recordAsk(record);
+    expect(calls[0]).toMatchObject({
+      table: "doc_asks",
+      op: "insert",
+      payload: {
+        user_id: "u1", document_id: "d1", started_at: "2026-12-09T10:00:00.000Z", duration_ms: 1200, embed_ms: 200, search_ms: 30, answer_ms: 900,
+        retrieved: 6, relevant: 4, top_similarity: 0.81, via_keyword: 2, hybrid: true, outcome: "answered", flagged: false,
+      },
+    });
+
+    const failing = fakeSupabase(() => ({ data: null, error: { code: "42P01" } }));
+    await expect(createSupabaseDocStore(failing.client, "u1").recordAsk(record)).rejects.toThrow("Could not record the question (42P01)");
+  });
+
   it("saveExchange stores the question and the answer with its sources", async () => {
     const { client, calls } = fakeSupabase(() => ok());
     await createSupabaseDocStore(client, "u1").saveExchange("d1", "Q?", "A (p. 2)", [{ page: 2, snippet: "s" }]);

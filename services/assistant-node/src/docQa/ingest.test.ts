@@ -16,6 +16,7 @@ function fakeStore(overrides: Partial<DocStore> = {}) {
     fail: vi.fn(async () => {}),
     match: vi.fn(),
     matchHybrid: vi.fn(),
+    recordAsk: vi.fn(),
     saveExchange: vi.fn(),
     ...overrides,
   };

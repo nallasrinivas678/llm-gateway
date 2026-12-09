@@ -100,6 +100,7 @@
     "hybrid": false,
     "candidates": 30,
     "rrfK": 60,
+    "recordAsks": false,
     "temperature": 0.2,
     "llmTimeoutSeconds": 30,
     "llmMaxRetries": 1,

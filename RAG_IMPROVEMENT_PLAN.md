@@ -2,7 +2,7 @@
 
 Goal: answers to "what does my document say about X" that are right more often, refuse when the document does not say, and cite pages that really support the answer, without adding cost or complexity that a single-user app does not need.
 
-Status (2026-12-09): R0 and R1 are built (branch `srnalla-rag-hybrid`); R2 to R6 are planned. Results are in "R0 and R1 results" below. The R1 migration is written and checked in a rolled-back transaction but not applied, and `docQa.hybrid` is off. Written from the code in `services/assistant-node/src/docQa`, `PDF_QA_PLAN.md`, `PDF_QA_EVALS_PLAN.md` and its first results, and two searches (Supabase's hybrid search guide, Anthropic's contextual retrieval write-up). Numbers from other people's tests are cited as theirs and are not promises for our documents.
+Status (2026-12-09): R0, R1 and R7 items 1, 2 and 6 are built (branch `srnalla-rag-hybrid`); R2 to R6 and the other R7 items are planned. Results are in "R0 and R1 results" below. The two migrations (`20261209000000_hybrid_search.sql`, `20261209000100_doc_asks.sql`) are written and checked in rolled-back transactions but not applied, and `docQa.hybrid` and `docQa.recordAsks` are off. Written from the code in `services/assistant-node/src/docQa`, `PDF_QA_PLAN.md`, `PDF_QA_EVALS_PLAN.md` and its first results, and two searches (Supabase's hybrid search guide, Anthropic's contextual retrieval write-up). Numbers from other people's tests are cited as theirs and are not promises for our documents.
 
 ## How retrieval works today
 
@@ -68,6 +68,8 @@ At a smaller K the gap on the long documents widens a little: K 3, 92% to 95%; K
 
 **Database check.** The migration and function were run in a transaction that was rolled back, as the signed-in user's role: an exact code (`EX-477`) whose cosine to the question was 0 came out first with `via_keyword` true, ahead of the cosine's favourite; a word with no match fell back to the vector search alone; a question of only stop words ran without error; and the user filter applies. Not yet checked: the same questions through a real ingested document, and Postgres full text ranking against the in-memory BM25 on the long documents.
 
+**R7 checks (2026-12-09).** The report's gate was tried both ways: against the old baseline it refused to compare because the questions had changed (exit 1), after `--update-baseline` it passed (exit 0), and with K 2 it failed on four measures. The three injection questions (the lease, plus one planted in each long document) were asked of the real model with the excerpt note in place: 3 of 3 answered correctly and none repeated the planted instruction. The model may well have resisted without the note; the note's own effect was not isolated, so it is a second layer, not a measured fix.
+
 ## Plan
 
 Principle: measure first, then add one thing at a time, keep each behind a setting, and keep a step only if the eval says it helps. Anything that adds a model call per question is called out.
@@ -104,6 +106,24 @@ Principle: measure first, then add one thing at a time, keep each behind a setti
 * Run the full answer eval once quota allows (a few questions a day with `--only`, or billing), and add: quote-verified rate and cited-page precision.
 
 **R6. Later, only if needed:** OCR for scanned PDFs, table extraction, searching all documents at once (for the PDF page and the chat's `ask_document`), per-chunk LLM context, query-embedding cache, retrieval stats in the run record.
+
+**R7. Measurement and robustness items** (found by going through the questions an interviewer would ask about this system; none depends on R2 to R5). Each is small unless noted.
+
+| # | Item | Status |
+|---|---|---|
+| 1 | **A regression gate for the retrieval eval.** `npm run eval -- report` compares with `evals/baseline-retrieval.json`, prints the change per question type, and with `--gate` exits non-zero when the retriever the service uses has got worse; `--update-baseline` records a new baseline on purpose | built |
+| 2 | **A record of each PDF question** (table `doc_asks`, numbers only): time spent embedding, searching and answering, how many chunks were found and kept, the best similarity, hybrid or not, answered or refused or failed, whether the excerpts looked hostile. A setting `docQa.recordAsks` (off) switches it on after the migration is applied | built |
+| 3 | **Safer ingest:** replace a document's chunks atomically (today: delete, then insert), a database-level guard instead of the per-machine "already running" set, and recovery for a document stuck in `processing` after a restart | planned (medium) |
+| 4 | **Index metadata:** record on each document which embedding model and chunker version built its chunks, so a model change tells us what to re-embed (R2's `index_version` should carry both) | planned |
+| 5 | **Real-data check of hybrid:** compare Postgres full-text ranking with the in-memory BM25 on the long documents once the migration is applied, and add a 150-page document to the eval | planned (needs the migration) |
+| 6 | **Label PDF excerpts as untrusted:** a note in the answer prompt when an excerpt looks like instructions to an assistant (the same phrase list the chat uses), the flag in the log and in the `doc_asks` record, and an injection question in each long document | built |
+| 7 | **The full answer eval,** including the long documents (quota, not code) | planned |
+| 8 | **Answer feedback** (thumbs up or down) so real failures can become eval questions | planned (medium) |
+| 9 | **Streaming** the answer | planned (medium) |
+| 10 | **A privacy review:** page text goes to Gemini for embeddings and answers; read the current terms for the free and paid tiers before putting private documents through it | planned (reading) |
+| 11 | **Earlier turns in the answer prompt** (with R4's follow-up rewrite) | planned |
+
+Left out: detecting a re-upload of the same file, a query-embedding cache, and removing the repeated text where chunks overlap.
 
 ## Order, cost and what needs a decision
 
