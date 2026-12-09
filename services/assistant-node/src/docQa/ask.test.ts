@@ -1,12 +1,13 @@
 import { AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildUserMessage, citedPages, createAnswer, createAskService, filterRelevant, NOT_FOUND_ANSWER, sourcesUsed } from "./ask.js";
+import { buildUserMessage, citedPages, createAnswer, createAskService, filterRelevant, NOT_FOUND_ANSWER, relevantHybrid, sourcesUsed } from "./ask.js";
 import { DocNotFoundError, DocNotReadyError } from "./errors.js";
 import type { DocStore, RetrievedChunk } from "./store.js";
 
 const chunk = (page: number, similarity: number, content = `text of page ${page}`): RetrievedChunk => ({ page, content, similarity });
-const settings = { topK: 6, minSimilarity: 0.55 };
+const settings = { topK: 6, minSimilarity: 0.55, hybrid: false, candidates: 30, rrfK: 60 };
+const hybridSettings = { ...settings, hybrid: true };
 
 function fakeStore(overrides: Partial<DocStore> = {}) {
   const store = {
@@ -16,6 +17,7 @@ function fakeStore(overrides: Partial<DocStore> = {}) {
     replaceChunks: vi.fn(),
     fail: vi.fn(),
     match: vi.fn(async () => [chunk(3, 0.9), chunk(5, 0.7), chunk(8, 0.4)]),
+    matchHybrid: vi.fn(async () => [chunk(3, 0.9), chunk(5, 0.7), chunk(8, 0.4)]),
     saveExchange: vi.fn(async () => {}),
     ...overrides,
   };
@@ -27,6 +29,15 @@ const embed = vi.fn(async (texts: string[]) => texts.map(() => [1, 2]));
 describe("ask helpers", () => {
   it("keeps chunks at or above the floor, best first", () => {
     expect(filterRelevant([chunk(1, 0.3), chunk(2, 0.55), chunk(3, 0.9)], 0.55).map((c) => c.page)).toEqual([3, 2]);
+  });
+
+  it("hybrid: answers only when the best cosine reaches the floor, then keeps floor-passing and keyword chunks in merged order", () => {
+    const keyword = (page: number, similarity: number): RetrievedChunk => ({ ...chunk(page, similarity), viaKeyword: true });
+    const merged = [chunk(4, 0.3), keyword(7, 0.2), chunk(2, 0.8), chunk(9, 0.4)];
+    expect(relevantHybrid(merged, 0.55).map((c) => c.page)).toEqual([7, 2]);
+    // Nothing reaches the floor: refused, even though the keyword search found something.
+    expect(relevantHybrid([keyword(7, 0.3), chunk(2, 0.5)], 0.55)).toEqual([]);
+    expect(relevantHybrid([], 0.55)).toEqual([]);
   });
 
   it("builds the message with page labels and the question last", () => {
@@ -81,6 +92,29 @@ describe("ask service", () => {
     expect(store.saveExchange).toHaveBeenCalledWith("d1", "How long is the notice?", "Sixty days (p. 3).", result.sources);
   });
 
+  it("hybrid: searches with the question's words, keeps a keyword chunk with a low cosine, and does not use the vector-only search", async () => {
+    const store = fakeStore({ matchHybrid: vi.fn(async () => [{ ...chunk(7, 0.2), viaKeyword: true }, chunk(3, 0.9), chunk(8, 0.4)]) });
+    const answer = vi.fn(async () => "Form EX-477 (p. 7).");
+    const result = await createAskService({ openStore: () => store, embed, answer, settings: hybridSettings }).ask("u1", "jwt", "d1", "Which form is EX-477?");
+
+    expect(store.matchHybrid).toHaveBeenCalledWith("d1", [1, 2], "Which form is EX-477?", { count: 6, candidates: 30, rrfK: 60 });
+    expect(store.match).not.toHaveBeenCalled();
+    const [, user] = answer.mock.calls[0] as unknown as [string, string];
+    expect(user).toContain("[Page 7]");
+    expect(user).toContain("[Page 3]");
+    expect(user).not.toContain("[Page 8]");
+    expect(user.indexOf("[Page 7]")).toBeLessThan(user.indexOf("[Page 3]"));
+    expect(result.sources.map((s) => s.page)).toEqual([7]);
+  });
+
+  it("hybrid: answers 'not found' without calling the model when no chunk reaches the floor", async () => {
+    const store = fakeStore({ matchHybrid: async () => [{ ...chunk(7, 0.3), viaKeyword: true }] });
+    const answer = vi.fn();
+    const result = await createAskService({ openStore: () => store, embed, answer, settings: hybridSettings }).ask("u1", "jwt", "d1", "Unrelated?");
+    expect(result).toEqual({ answer: NOT_FOUND_ANSWER, sources: [] });
+    expect(answer).not.toHaveBeenCalled();
+  });
+
   it("answers 'not found' without calling the model when nothing is close enough", async () => {
     const store = fakeStore({ match: async () => [chunk(1, 0.2)] });
     const answer = vi.fn();
@@ -115,7 +149,7 @@ describe("ask service", () => {
   it("logs the question length and similarity, never the question", async () => {
     await createAskService({ openStore: () => fakeStore(), embed, answer: async () => "Yes (p. 3).", settings }).ask("u1", "jwt", "d1", "secret question text");
     const line = String(info.mock.calls[0]?.[0]);
-    expect(JSON.parse(line)).toMatchObject({ event: "doc ask", questionLength: 20, topSimilarity: 0.9 });
+    expect(JSON.parse(line)).toMatchObject({ event: "doc ask", questionLength: 20, hybrid: false, viaKeyword: 0, topSimilarity: 0.9 });
     expect(line).not.toContain("secret");
   });
 });

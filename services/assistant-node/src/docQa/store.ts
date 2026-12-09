@@ -12,7 +12,17 @@ export interface ChunkRow {
 export interface RetrievedChunk {
   page: number;
   content: string;
+  // Cosine similarity to the question.
   similarity: number;
+  // Hybrid search only: the chunk was found by the keyword search (so it can be right even when its cosine is low).
+  viaKeyword?: boolean;
+}
+
+export interface HybridOptions {
+  // How many chunks to return, how many each search contributes before they are merged, and the fusion constant.
+  count: number;
+  candidates: number;
+  rrfK: number;
 }
 
 export interface AskSource {
@@ -30,6 +40,8 @@ export interface DocStore {
   replaceChunks(documentId: string, chunks: ChunkRow[], pageCount: number): Promise<void>;
   fail(documentId: string, message: string): Promise<void>;
   match(documentId: string, embedding: number[], count: number): Promise<RetrievedChunk[]>;
+  // Vector search and keyword search on the question's words, merged (reciprocal rank fusion). Best first.
+  matchHybrid(documentId: string, embedding: number[], queryText: string, options: HybridOptions): Promise<RetrievedChunk[]>;
   saveExchange(documentId: string, question: string, answer: string, sources: AskSource[]): Promise<void>;
 }
 
@@ -102,6 +114,24 @@ export function createSupabaseDocStore(client: SupabaseClient, userId: string): 
         page: r.page,
         content: r.content,
         similarity: r.similarity,
+      }));
+    },
+
+    async matchHybrid(documentId, embedding, queryText, options) {
+      const { data, error } = await client.rpc("match_chunks_hybrid", {
+        query_embedding: vectorText(embedding),
+        query_text: queryText,
+        doc_id: documentId,
+        match_count: options.count,
+        candidate_count: options.candidates,
+        rrf_k: options.rrfK,
+      });
+      if (error) throw failed("search the document", error);
+      return ((data ?? []) as { page: number; content: string; similarity: number; via_keyword: boolean }[]).map((r) => ({
+        page: r.page,
+        content: r.content,
+        similarity: r.similarity,
+        viaKeyword: r.via_keyword,
       }));
     },
 

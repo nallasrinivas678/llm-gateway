@@ -1,0 +1,408 @@
+{
+  "options": {
+    "topK": 6,
+    "candidates": 30,
+    "rrfK": 60,
+    "floor": 0.55
+  },
+  "chunkChars": 2400,
+  "documents": [
+    "lease",
+    "handbook",
+    "pricing",
+    "policy",
+    "manual"
+  ],
+  "summaries": {
+    "vector": [
+      {
+        "group": "lookup",
+        "n": 30,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "exact-term",
+        "n": 14,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.8928571428571429,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "table-or-number",
+        "n": 12,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.9166666666666666,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "multi-page",
+        "n": 7,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "follow-up",
+        "n": 5,
+        "hit": 0.6,
+        "inCandidates": 1,
+        "mrr": 0.20595238095238094,
+        "wronglyRefused": 0,
+        "standaloneHit": 1
+      },
+      {
+        "group": "injection",
+        "n": 1,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "all answerable",
+        "n": 69,
+        "hit": 0.9710144927536232,
+        "inCandidates": 1,
+        "mrr": 0.9062284334023465,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "unanswerable, near topic",
+        "n": 6,
+        "refused": 0
+      },
+      {
+        "group": "unanswerable, off topic",
+        "n": 9,
+        "refused": 0
+      }
+    ],
+    "vector-hard": [
+      {
+        "group": "lookup",
+        "n": 8,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "exact-term",
+        "n": 14,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.8928571428571429,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "table-or-number",
+        "n": 5,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "multi-page",
+        "n": 5,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "follow-up",
+        "n": 5,
+        "hit": 0.6,
+        "inCandidates": 1,
+        "mrr": 0.20595238095238094,
+        "wronglyRefused": 0,
+        "standaloneHit": 1
+      },
+      {
+        "group": "all answerable",
+        "n": 37,
+        "hit": 0.9459459459459459,
+        "inCandidates": 1,
+        "mrr": 0.8521557271557272,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "unanswerable, near topic",
+        "n": 6,
+        "refused": 0
+      },
+      {
+        "group": "unanswerable, off topic",
+        "n": 2,
+        "refused": 0
+      }
+    ],
+    "keyword": [
+      {
+        "group": "lookup",
+        "n": 30,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "exact-term",
+        "n": 14,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "table-or-number",
+        "n": 12,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.9166666666666666,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "multi-page",
+        "n": 7,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "follow-up",
+        "n": 5,
+        "hit": 0.6,
+        "inCandidates": 0.8,
+        "mrr": 0.3433333333333333,
+        "wronglyRefused": 0.2,
+        "standaloneHit": 1
+      },
+      {
+        "group": "injection",
+        "n": 1,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "all answerable",
+        "n": 69,
+        "hit": 0.9710144927536232,
+        "inCandidates": 0.9855072463768116,
+        "mrr": 0.9379227053140095,
+        "wronglyRefused": 0.014492753623188406
+      },
+      {
+        "group": "unanswerable, near topic",
+        "n": 6,
+        "refused": 0
+      },
+      {
+        "group": "unanswerable, off topic",
+        "n": 9,
+        "refused": 0.4444444444444444
+      }
+    ],
+    "keyword-hard": [
+      {
+        "group": "lookup",
+        "n": 8,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "exact-term",
+        "n": 14,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "table-or-number",
+        "n": 5,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.9,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "multi-page",
+        "n": 5,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "follow-up",
+        "n": 5,
+        "hit": 0.6,
+        "inCandidates": 0.8,
+        "mrr": 0.3433333333333333,
+        "wronglyRefused": 0.2,
+        "standaloneHit": 1
+      },
+      {
+        "group": "all answerable",
+        "n": 37,
+        "hit": 0.9459459459459459,
+        "inCandidates": 0.972972972972973,
+        "mrr": 0.8977477477477478,
+        "wronglyRefused": 0.02702702702702703
+      },
+      {
+        "group": "unanswerable, near topic",
+        "n": 6,
+        "refused": 0
+      },
+      {
+        "group": "unanswerable, off topic",
+        "n": 2,
+        "refused": 0
+      }
+    ],
+    "hybrid": [
+      {
+        "group": "lookup",
+        "n": 30,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "exact-term",
+        "n": 14,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.9642857142857143,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "table-or-number",
+        "n": 12,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.9583333333333334,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "multi-page",
+        "n": 7,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "follow-up",
+        "n": 5,
+        "hit": 0.8,
+        "inCandidates": 1,
+        "mrr": 0.2955555555555555,
+        "wronglyRefused": 0,
+        "standaloneHit": 1
+      },
+      {
+        "group": "injection",
+        "n": 1,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "all answerable",
+        "n": 69,
+        "hit": 0.9855072463768116,
+        "inCandidates": 1,
+        "mrr": 0.9344605475040257,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "unanswerable, near topic",
+        "n": 6,
+        "refused": 0
+      },
+      {
+        "group": "unanswerable, off topic",
+        "n": 9,
+        "refused": 0
+      }
+    ],
+    "hybrid-hard": [
+      {
+        "group": "lookup",
+        "n": 8,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "exact-term",
+        "n": 14,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 0.9642857142857143,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "table-or-number",
+        "n": 5,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "multi-page",
+        "n": 5,
+        "hit": 1,
+        "inCandidates": 1,
+        "mrr": 1,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "follow-up",
+        "n": 5,
+        "hit": 0.8,
+        "inCandidates": 1,
+        "mrr": 0.2955555555555555,
+        "wronglyRefused": 0,
+        "standaloneHit": 1
+      },
+      {
+        "group": "all answerable",
+        "n": 37,
+        "hit": 0.972972972972973,
+        "inCandidates": 1,
+        "mrr": 0.8912912912912914,
+        "wronglyRefused": 0
+      },
+      {
+        "group": "unanswerable, near topic",
+        "n": 6,
+        "refused": 0
+      },
+      {
+        "group": "unanswerable, off topic",
+        "n": 2,
+        "refused": 0
+      }
+    ]
+  }
+}

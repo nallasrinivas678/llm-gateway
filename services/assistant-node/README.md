@@ -273,6 +273,8 @@ Same paths, bodies and status codes as the .NET service, behind the same login. 
 
 How it works: ingest downloads the PDF, reads the text of each page (`unpdf`; hidden characters removed), cuts it into 2400-character chunks with 300 overlap that never cross a page, embeds them (`gemini-embedding-001`, 1536 numbers each) and saves them. A PDF with no text layer, more than 200 pages or over 20 MB fails with a readable message. Ask embeds the question, takes the 6 closest chunks, drops those below similarity 0.55 and, when none is left, answers "I couldn't find that in this document." without calling the model. Otherwise the model answers from those chunks only, citing pages, and only the sources for the pages it cited are returned. The question and answer are saved in `doc_messages` (a failure to save does not lose the answer).
 
+Hybrid search (off by default): with `docQa.hybrid` true the service also searches the chunk text for the question's words (Postgres full text search) and merges that list with the vector search by reciprocal rank fusion (`match_chunks_hybrid`, migration `20261209000000_hybrid_search.sql`; `docQa.candidates` chunks from each search, fusion constant `docQa.rrfK`). It helps a question that names a clause number, a code or a part number. The similarity floor still decides whether to answer (the best cosine among the merged chunks must reach it), and a chunk the keyword search found is kept even when its own cosine is below the floor. The migration must be applied before the setting is switched on; with it off nothing calls the new function. See `RAG_IMPROVEMENT_PLAN.md`.
+
 Known limits: the chunks are replaced with a delete and then inserts, not one transaction (a failure leaves the document `failed` and re-running fixes it); the "already running" check is per machine, so keep one Fly machine.
 
 ## Agent evals
@@ -292,7 +294,7 @@ The model tier uses model quota (a full run is about 40 calls), so on the free t
 
 ## PDF Q&A evals
 
-A small, repeatable test of the AI part of PDF Q&A (3 made-up documents, 39 questions in `evals/datasets`). It is a script, not part of `npm test`, because it calls Gemini. The scoring rules, dataset checks and embedding cache are unit tested.
+A small, repeatable test of the AI part of PDF Q&A (5 made-up documents and 84 questions in `evals/datasets`: three short documents, and two long ones, `policy` (48 pages) and `manual` (40 pages), built by code and hard on purpose.) It is a script, not part of `npm test`, because it calls Gemini. The scoring rules, dataset checks and embedding cache are unit tested.
 
 ```bash
 npm run eval -- retrieval
@@ -301,8 +303,13 @@ npm run eval -- retrieval
 Sweeps chunk size (600, 1200, 2400), top-k (4, 6, 8) and similarity floor (0.40 to 0.65) with embeddings only, and prints hit rate, correct refusals and wrongly refused answers. Embeddings are cached in `evals/.cache`, so a re-run costs nothing.
 
 ```bash
-npm run eval -- answer --only lease --max-calls 12
+npm run eval -- report
 ```
+
+Compares vector, keyword (BM25) and hybrid retrieval side by side, by question type (lookup, exact term, table, multi-page, follow-up, injection) and for unanswerable questions (near topic or off topic), at the service's own settings (`--topk`, `--chunk`, `--floor`, `--candidates`, `--rrfk` to change them; `--set small|hard|all`). It prints hit at K, recall of the first 30 candidates, mean reciprocal rank, wrongly refused answers, the hit rate of follow-ups when given their stand-alone wording, and the share of unanswerable questions refused. Embeddings only (cached, batched, and it waits on a rate limit). The in-memory keyword leg is BM25, not Postgres, so it ranks a little differently from the database function. The numbers of the run recorded on 2026-12-09 are in `evals/baseline-retrieval.json`.
+
+```bash
+npm run eval -- answer --only lease --max-calls 12
 
 Asks the questions through the real prompt and checks each answer in code: required facts present, no forbidden text (the injected instruction), a refusal when the document cannot answer, and the cited pages. It uses the model's daily quota (about 20 calls a day on the free tier), so `--max-calls` stops early and lists what was not run. Options: `--only <dataset>`, `--chunk`, `--topk`, `--floor`. Results are saved in `evals/results` (git-ignored).
 

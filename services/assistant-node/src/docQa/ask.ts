@@ -25,6 +25,10 @@ export type AnswerFn = (system: string, user: string) => Promise<string>;
 export interface AskSettings {
   topK: number;
   minSimilarity: number;
+  // Hybrid search (see config.ts). Off, retrieval is the vector search alone.
+  hybrid: boolean;
+  candidates: number;
+  rrfK: number;
 }
 
 export interface AskService {
@@ -40,6 +44,15 @@ export interface AskDeps {
 
 export function filterRelevant(chunks: RetrievedChunk[], minSimilarity: number): RetrievedChunk[] {
   return chunks.filter((c) => c.similarity >= minSimilarity).sort((a, b) => b.similarity - a.similarity);
+}
+
+// Hybrid results come merged and best first. The service answers only when the best cosine among them
+// reaches the floor (so "the document does not say" behaves as with the vector search alone); then it
+// keeps a chunk that reaches the floor or was found by the keyword search, because an exact code can be
+// the right chunk although its cosine is low.
+export function relevantHybrid(chunks: RetrievedChunk[], minSimilarity: number): RetrievedChunk[] {
+  if (!chunks.some((c) => c.similarity >= minSimilarity)) return [];
+  return chunks.filter((c) => c.similarity >= minSimilarity || c.viaKeyword);
 }
 
 export function buildUserMessage(question: string, chunks: RetrievedChunk[]): string {
@@ -74,8 +87,9 @@ export function createAskService(deps: AskDeps): AskService {
       if (status !== "ready") throw new DocNotReadyError(status);
 
       const [vector] = await deps.embed([question], "RETRIEVAL_QUERY");
-      const retrieved = await store.match(documentId, vector!, deps.settings.topK);
-      const relevant = filterRelevant(retrieved, deps.settings.minSimilarity);
+      const { topK, minSimilarity, hybrid, candidates, rrfK } = deps.settings;
+      const retrieved = hybrid ? await store.matchHybrid(documentId, vector!, question, { count: topK, candidates, rrfK }) : await store.match(documentId, vector!, topK);
+      const relevant = hybrid ? relevantHybrid(retrieved, minSimilarity) : filterRelevant(retrieved, minSimilarity);
 
       let result: AskResult;
       if (relevant.length === 0) {
@@ -89,6 +103,8 @@ export function createAskService(deps: AskDeps): AskService {
         questionLength: question.length,
         retrieved: retrieved.length,
         relevant: relevant.length,
+        hybrid,
+        viaKeyword: retrieved.filter((c) => c.viaKeyword).length,
         topSimilarity: Number((retrieved.length ? Math.max(...retrieved.map((c) => c.similarity)) : 0).toFixed(3)),
       });
 

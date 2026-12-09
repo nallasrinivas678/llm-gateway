@@ -15,6 +15,7 @@ function fakeStore(overrides: Partial<DocStore> = {}) {
     replaceChunks: vi.fn(async (..._args: unknown[]) => {}),
     fail: vi.fn(async () => {}),
     match: vi.fn(),
+    matchHybrid: vi.fn(),
     saveExchange: vi.fn(),
     ...overrides,
   };
