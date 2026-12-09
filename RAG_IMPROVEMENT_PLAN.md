@@ -2,7 +2,7 @@
 
 Goal: answers to "what does my document say about X" that are right more often, refuse when the document does not say, and cite pages that really support the answer, without adding cost or complexity that a single-user app does not need.
 
-Status (2026-12-09): R0, R1 and R7 items 1, 2 and 6 are built (branch `srnalla-rag-hybrid`); R2 to R6 and the other R7 items are planned. Results are in "R0 and R1 results" below. The two migrations (`20261209000000_hybrid_search.sql`, `20261209000100_doc_asks.sql`) are written and checked in rolled-back transactions but not applied, and `docQa.hybrid` and `docQa.recordAsks` are off. Written from the code in `services/assistant-node/src/docQa`, `PDF_QA_PLAN.md`, `PDF_QA_EVALS_PLAN.md` and its first results, and two searches (Supabase's hybrid search guide, Anthropic's contextual retrieval write-up). Numbers from other people's tests are cited as theirs and are not promises for our documents.
+Status (2026-12-09): R0, R1 and R7 items 1, 2 and 6 are built and merged; both migrations are applied; `docQa.hybrid` and `docQa.recordAsks` are still off, and the live check says to leave `hybrid` off until its keyword leg is improved (see "Live check"). R2 to R6 and the other R7 items are planned. Results are in "R0 and R1 results" below.  Written from the code in `services/assistant-node/src/docQa`, `PDF_QA_PLAN.md`, `PDF_QA_EVALS_PLAN.md` and its first results, and two searches (Supabase's hybrid search guide, Anthropic's contextual retrieval write-up). Numbers from other people's tests are cited as theirs and are not promises for our documents.
 
 ## How retrieval works today
 
@@ -70,6 +70,28 @@ At a smaller K the gap on the long documents widens a little: K 3, 92% to 95%; K
 
 **R7 checks (2026-12-09).** The report's gate was tried both ways: against the old baseline it refused to compare because the questions had changed (exit 1), after `--update-baseline` it passed (exit 0), and with K 2 it failed on four measures. The three injection questions (the lease, plus one planted in each long document) were asked of the real model with the excerpt note in place: 3 of 3 answered correctly and none repeated the planted instruction. The model may well have resisted without the note; the note's own effect was not isolated, so it is a second layer, not a measured fix.
 
+## Live check (2026-12-09): the real service and database
+
+**What was run.** Both migrations were applied. A 48-page test PDF (the generated policy document) was uploaded to the owner's account and ingested through the real endpoint with `docQa.hybrid` and `docQa.recordAsks` switched on in a local copy of the service: `ready`, 48 pages, 48 chunks, every chunk with its keyword vector. Seven questions were asked through the real ask endpoint, and the 22 answerable policy questions were run through the real SQL functions (vector and hybrid) with their cached query embeddings. The test document, its chunks, its question history, the stored PDF and the `doc_asks` rows were deleted afterwards, and the two settings were put back to off.
+
+**What worked.**
+* The five answerable questions (an exact form code, a clause number, a plain lookup, a table row, and the question whose page holds the planted instruction) were all answered correctly with the right pages, and the answer to the injection-page question did not repeat the planted instruction.
+* The two unanswerable questions ("Is there a dental benefit?", "What is the company dress code?") were refused, by the model, not by the similarity floor.
+* `doc_asks` got seven rows: about 190 to 220 ms to embed the question, 106 to 456 ms to search, 0.6 to 8.4 s to answer (the answer step varies most). The two questions whose top six chunks included the page with the planted instruction were flagged.
+* The function runs as the signed-in user, `anon` cannot run it, and the security advisor lists nothing new.
+
+**What did not match the eval.**
+1. **Postgres ranks keywords worse than the eval's BM25.** First gold page by the keyword leg alone, Postgres against the eval: clause 9.2 rank 4 against 1, clause 11.3 rank 6 against 1, clause 21.3 rank 12 against 1 (so outside the top six). `ts_rank_cd` has no inverse document frequency: a rare token such as `21.3` counts no more than "claims", which every section page repeats. BM25 weights the rare token heavily.
+2. **So hybrid's gain did not carry over.** Through the real functions, on the 19 answerable non-follow-up questions the first gold page averaged rank 1.11 with the vector search and 1.32 with hybrid (on the 8 exact-term questions 1.25 against 1.38); every one of them was a hit at 6 either way. The follow-ups did better with hybrid (2 of 3 found against 1 of 3). The eval's mean reciprocal rank of 0.89 to 0.96 therefore **overstated** hybrid, because its keyword leg is BM25, not Postgres.
+3. `via_keyword` was true for nearly every returned chunk (6 of 6). The OR query matches most pages through common words, so "found by the keyword search" only means "in the keyword list's top 30"; the floor then keeps almost every merged chunk.
+4. `doc_asks.outcome` counts a refusal only when the service skipped the model. A model answer of "I couldn't find it" is recorded as `answered`.
+5. When the model refuses, the page still lists six "sources" (pages that were retrieved but are not relevant). That is existing behaviour; R5 should show no sources for a refusal.
+
+**What follows.**
+* Leave `docQa.hybrid` off.
+* New R7 item 12 (below): make the keyword leg identifier-aware (rank chunks that contain the question's numbers and codes first, then `ts_rank_cd`), and change the eval's keyword leg to a Postgres-like ranking without IDF so the eval predicts production; re-run the live comparison on a generated document; only then decide whether to switch hybrid on.
+* Item 13: record a model refusal in `doc_asks` (a `model_refused` flag from the answer's wording; no text is stored).
+
 ## Plan
 
 Principle: measure first, then add one thing at a time, keep each behind a setting, and keep a step only if the eval says it helps. Anything that adds a model call per question is called out.
@@ -122,6 +144,8 @@ Principle: measure first, then add one thing at a time, keep each behind a setti
 | 9 | **Streaming** the answer | planned (medium) |
 | 10 | **A privacy review:** page text goes to Gemini for embeddings and answers; read the current terms for the free and paid tiers before putting private documents through it | planned (reading) |
 | 11 | **Earlier turns in the answer prompt** (with R4's follow-up rewrite) | planned |
+| 12 | **A better keyword leg:** identifier-aware ranking in `match_chunks_hybrid` and a Postgres-like keyword ranking in the eval (see "Live check") | planned (small; needs a migration) |
+| 13 | **Record model refusals** in `doc_asks` (a flag, no text) and show no sources on a refusal | planned (small) |
 
 Left out: detecting a re-upload of the same file, a query-embedding cache, and removing the repeated text where chunks overlap.
 
