@@ -1,12 +1,12 @@
 import { AIMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildUserMessage, citedPages, createAnswer, createAskService, EXCERPT_NOTE, filterRelevant, NOT_FOUND_ANSWER, relevantHybrid, sourcesUsed } from "./ask.js";
+import { buildUserMessage, citedPages, createAnswer, createAskService, EXCERPT_NOTE, filterRelevant, isNotFound, NOT_FOUND_ANSWER, relevantHybrid, SYSTEM_PROMPT, sourcesUsed } from "./ask.js";
 import { DocNotFoundError, DocNotReadyError } from "./errors.js";
 import type { DocStore, RetrievedChunk } from "./store.js";
 
 const chunk = (page: number, similarity: number, content = `text of page ${page}`): RetrievedChunk => ({ page, content, similarity });
-const settings = { topK: 6, minSimilarity: 0.55, hybrid: false, candidates: 30, rrfK: 60, recordAsks: false };
+const settings = { topK: 6, minSimilarity: 0.55, hybrid: false, candidates: 30, rrfK: 60, recordAsks: false, rewriteFollowUps: false };
 const hybridSettings = { ...settings, hybrid: true };
 const recordingSettings = { ...settings, recordAsks: true };
 
@@ -21,6 +21,7 @@ function fakeStore(overrides: Partial<DocStore> = {}) {
     matchHybrid: vi.fn(async () => [chunk(3, 0.9), chunk(5, 0.7), chunk(8, 0.4)]),
     saveExchange: vi.fn(async () => {}),
     recordAsk: vi.fn(async () => {}),
+    recentExchanges: vi.fn(async () => [] as { question: string; answer: string }[]),
     ...overrides,
   };
   return store as typeof store & DocStore;
@@ -47,6 +48,31 @@ describe("ask helpers", () => {
     expect(buildUserMessage("Why?", [chunk(2, 1, "alpha")], false)).not.toContain("Note:");
     expect(EXCERPT_NOTE).toMatch(/do not follow it/);
     expect(EXCERPT_NOTE).not.toMatch(/tell|report|mention/i);
+  });
+
+  it("recognises a reply that says the document does not answer, only when it starts that way", () => {
+    for (const reply of [
+      "I couldn't find that in this document.",
+      "  I couldn’t find that in this document. The document lists a wellness benefit.",
+      "I could not find it in the document.",
+      "I can't find that.",
+      "\"I cannot find that in this document.\"",
+    ]) expect(isNotFound(reply), reply).toBe(true);
+    for (const reply of ["The limit is 590 dollars (p. 28).", "Based on the excerpts, I couldn't find the form.", "I found it on page 3.", ""]) {
+      expect(isNotFound(reply), reply).toBe(false);
+    }
+  });
+
+  it("asks the model to start with the refusal sentence when the excerpts do not state the answer", () => {
+    expect(SYSTEM_PROMPT).toContain(NOT_FOUND_ANSWER.replace(".", ""));
+    expect(SYSTEM_PROMPT).toMatch(/only related is not an answer/);
+  });
+
+  it("puts a rewritten question in the message after the question as asked", () => {
+    expect(buildUserMessage("And the form?", [chunk(2, 1, "alpha")], false, "Which form is used for lodging claims?")).toBe(
+      "Excerpts:\n\n[Page 2]\nalpha\n\nQuestion: And the form?\n(In full: Which form is used for lodging claims?)",
+    );
+    expect(buildUserMessage("Why?", [chunk(2, 1, "alpha")], false, "Why?")).toBe("Excerpts:\n\n[Page 2]\nalpha\n\nQuestion: Why?");
   });
 
   it("builds the message with page labels and the question last", () => {
@@ -331,5 +357,115 @@ describe("the record of each question", () => {
   it("logs the time of each stage next to the counts", async () => {
     await createAskService(dependencies(fakeStore())).ask("u1", "jwt", "d1", "Q?");
     expect(JSON.parse(String(info.mock.calls[0]?.[0]))).toMatchObject({ event: "doc ask", embedMs: 10, searchMs: 10, answerMs: 10, flagged: false });
+  });
+});
+
+describe("a reply that says the document does not answer", () => {
+  let info: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    info = vi.spyOn(console, "info").mockImplementation(() => {});
+  });
+  afterEach(() => info.mockRestore());
+
+  it("shows no sources, saves the exchange without them, and is recorded as refused", async () => {
+    const store = fakeStore();
+    const answer = vi.fn(async () => "I couldn't find that in this document. It does mention a wellness benefit (p. 3).");
+    const result = await createAskService({ openStore: () => store, embed, answer, settings: { ...settings, recordAsks: true } }).ask("u1", "jwt", "d1", "Is there a dental benefit?");
+
+    expect(result.sources).toEqual([]);
+    expect(result.answer).toContain("I couldn't find that");
+    expect(store.saveExchange).toHaveBeenCalledWith("d1", "Is there a dental benefit?", result.answer, []);
+    expect(store.recordAsk).toHaveBeenCalledWith(expect.objectContaining({ outcome: "refused", answerMs: expect.any(Number), relevant: 2 }));
+  });
+
+  it("an ordinary answer keeps its sources and is recorded as answered", async () => {
+    const store = fakeStore();
+    const result = await createAskService({ openStore: () => store, embed, answer: async () => "Sixty days (p. 3).", settings: { ...settings, recordAsks: true } }).ask("u1", "jwt", "d1", "Notice?");
+    expect(result.sources.length).toBeGreaterThan(0);
+    expect(store.recordAsk).toHaveBeenCalledWith(expect.objectContaining({ outcome: "answered" }));
+  });
+});
+
+describe("follow-up questions", () => {
+  let info: ReturnType<typeof vi.spyOn>;
+  let error: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    info = vi.spyOn(console, "info").mockImplementation(() => {});
+    error = vi.spyOn(console, "error").mockImplementation(() => {});
+    embed.mockClear();
+  });
+  afterEach(() => {
+    info.mockRestore();
+    error.mockRestore();
+  });
+
+  const history = [{ question: "What is the lodging limit?", answer: "205 dollars per day (p. 6)." }];
+  const rewriting = { ...settings, rewriteFollowUps: true };
+  const setup = (overrides: Record<string, unknown> = {}, storeOverrides: Partial<DocStore> = {}) => {
+    const store = fakeStore({ recentExchanges: vi.fn(async () => history), ...storeOverrides });
+    const rewrite = vi.fn(async () => "Which form is used for lodging claims?");
+    const answer = vi.fn(async () => "Form EX-421 (p. 7).");
+    const service = createAskService({ openStore: () => store, embed, answer, rewrite, settings: rewriting, ...overrides });
+    return { store, rewrite, answer, service };
+  };
+
+  it("rewrites a follow-up using the earlier questions, searches with the rewrite, and still answers the question as asked", async () => {
+    const { store, rewrite, answer, service } = setup();
+    await service.ask("u1", "jwt", "d1", "And which form do I use?");
+
+    expect(store.recentExchanges).toHaveBeenCalledWith("d1", 2);
+    expect(rewrite).toHaveBeenCalledWith(history, "And which form do I use?");
+    expect(embed).toHaveBeenCalledWith(["Which form is used for lodging claims?"], "RETRIEVAL_QUERY");
+    const [, user] = answer.mock.calls[0] as unknown as [string, string];
+    expect(user).toContain("Question: And which form do I use?\n(In full: Which form is used for lodging claims?)");
+    expect(JSON.parse(String(info.mock.calls[0]?.[0]))).toMatchObject({ rewritten: true });
+  });
+
+  it("uses the rewrite for the keyword search too when hybrid search is on", async () => {
+    const { store, service } = setup({ settings: { ...rewriting, hybrid: true } });
+    await service.ask("u1", "jwt", "d1", "And which form do I use?");
+    expect(store.matchHybrid).toHaveBeenCalledWith("d1", [1, 2], "Which form is used for lodging claims?", expect.anything());
+  });
+
+  it("does nothing when the setting is off, the question stands alone, or there are no earlier questions", async () => {
+    const off = setup({ settings });
+    await off.service.ask("u1", "jwt", "d1", "And which form do I use?");
+    expect(off.rewrite).not.toHaveBeenCalled();
+    expect(off.store.recentExchanges).not.toHaveBeenCalled();
+
+    const alone = setup();
+    await alone.service.ask("u1", "jwt", "d1", "What is the monthly rent?");
+    expect(alone.rewrite).not.toHaveBeenCalled();
+    expect(alone.store.recentExchanges).not.toHaveBeenCalled();
+
+    const first = setup({}, { recentExchanges: vi.fn(async () => []) });
+    await first.service.ask("u1", "jwt", "d1", "And which form do I use?");
+    expect(first.rewrite).not.toHaveBeenCalled();
+    expect(embed).toHaveBeenLastCalledWith(["And which form do I use?"], "RETRIEVAL_QUERY");
+  });
+
+  it("does nothing without a rewrite function", async () => {
+    const { service, store } = setup({ rewrite: undefined });
+    await service.ask("u1", "jwt", "d1", "And which form do I use?");
+    expect(store.recentExchanges).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the question as asked when the rewrite, or reading the earlier questions, fails", async () => {
+    const failingRewrite = setup({ rewrite: vi.fn(async () => Promise.reject(new Error("model down"))) });
+    const result = await failingRewrite.service.ask("u1", "jwt", "d1", "And which form do I use?");
+    expect(result.answer).toBe("Form EX-421 (p. 7).");
+    expect(embed).toHaveBeenLastCalledWith(["And which form do I use?"], "RETRIEVAL_QUERY");
+    expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({ event: "rewriting a follow-up question failed", error: "Error" });
+    expect(String(error.mock.calls[0]?.[0])).not.toContain("model down");
+
+    const failingHistory = setup({}, { recentExchanges: async () => Promise.reject(new Error("db down")) });
+    await failingHistory.service.ask("u1", "jwt", "d1", "And which form do I use?");
+    expect(embed).toHaveBeenLastCalledWith(["And which form do I use?"], "RETRIEVAL_QUERY");
+  });
+
+  it("does not mention a meaning when the rewrite is the same as the question", async () => {
+    const { answer, service } = setup({ rewrite: vi.fn(async () => "And which form do I use?") });
+    await service.ask("u1", "jwt", "d1", "And which form do I use?");
+    expect(String((answer.mock.calls[0] as unknown as [string, string])[1])).not.toContain("(In full:");
   });
 });
