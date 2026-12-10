@@ -97,6 +97,9 @@ export const settingsSchema = z.object({
     // Keep a record of each question (table doc_asks, numbers only: times, counts, how it ended). Needs
     // migration 20261209000100_doc_asks.sql.
     recordAsks: z.boolean(),
+    // Rewrite a follow-up question ("and which form?") into one that stands alone before searching, with
+    // one small model call, only when the document already has an earlier question.
+    rewriteFollowUps: z.boolean(),
     temperature: z.number().min(0).max(2),
     llmTimeoutSeconds: positiveInt,
     llmMaxRetries: z.number().int().min(0),

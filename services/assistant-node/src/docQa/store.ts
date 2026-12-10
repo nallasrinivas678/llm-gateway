@@ -1,6 +1,7 @@
 // Reads and writes PDF Q&A data as the signed-in user. The Supabase client carries the user's own
 // token, so row-level security and the storage policies decide what they can reach.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Exchange } from "./rewrite.js";
 
 export interface ChunkRow {
   chunkIndex: number;
@@ -64,6 +65,8 @@ export interface DocStore {
   matchHybrid(documentId: string, embedding: number[], queryText: string, options: HybridOptions): Promise<RetrievedChunk[]>;
   saveExchange(documentId: string, question: string, answer: string, sources: AskSource[]): Promise<void>;
   recordAsk(record: AskRecord): Promise<void>;
+  // The last `count` questions and answers saved for the document, oldest first.
+  recentExchanges(documentId: string, count: number): Promise<Exchange[]>;
 }
 
 const failed = (what: string, error: { code?: string; message?: string } | null) => new Error(`Could not ${what} (${error?.code ?? error?.message ?? "unknown"})`);
@@ -174,6 +177,24 @@ export function createSupabaseDocStore(client: SupabaseClient, userId: string): 
         flagged: record.flagged,
       });
       if (error) throw failed("record the question", error);
+    },
+
+    async recentExchanges(documentId, count) {
+      // A question and its answer are saved together with the same time, so within one time the answer comes first when newest is first.
+      const { data, error } = await client
+        .from("doc_messages")
+        .select("role, content")
+        .eq("document_id", documentId)
+        .order("created_at", { ascending: false })
+        .order("role", { ascending: true })
+        .limit(count * 2);
+      if (error) throw failed("read the earlier questions", error);
+      const rows = ((data ?? []) as { role: string; content: string }[]).reverse();
+      const exchanges: Exchange[] = [];
+      for (let i = 0; i + 1 < rows.length; i++) {
+        if (rows[i]!.role === "user" && rows[i + 1]!.role === "assistant") exchanges.push({ question: rows[i]!.content, answer: rows[i + 1]!.content });
+      }
+      return exchanges;
     },
 
     async saveExchange(documentId, question, answer, sources) {

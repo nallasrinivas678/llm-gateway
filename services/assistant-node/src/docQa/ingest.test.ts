@@ -17,6 +17,7 @@ function fakeStore(overrides: Partial<DocStore> = {}) {
     match: vi.fn(),
     matchHybrid: vi.fn(),
     recordAsk: vi.fn(),
+    recentExchanges: vi.fn(),
     saveExchange: vi.fn(),
     ...overrides,
   };

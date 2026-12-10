@@ -51,9 +51,10 @@ describe("all datasets", () => {
     expect(all.filter((q) => q.nearTopic).length).toBeGreaterThanOrEqual(5);
   });
 
-  it("gives every follow-up a stand-alone version, and nothing else has one", () => {
+  it("gives every follow-up a stand-alone version and the earlier turn, and nothing else has them", () => {
     for (const q of datasets.flatMap((d) => d.questions)) {
       expect(Boolean(q.standalone), q.id).toBe(q.type === "follow-up");
+      expect(Boolean(q.previous), q.id).toBe(q.type === "follow-up");
       if (q.nearTopic) expect(q.type, q.id).toBe("unanswerable");
     }
   });

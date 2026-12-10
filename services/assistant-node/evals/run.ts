@@ -1,6 +1,7 @@
 // Runs the PDF Q&A evals. From services/assistant-node:
 //   npm run eval -- retrieval            sweep chunk size, top-k and similarity floor (embeddings only)
 //   npm run eval -- report               compare vector, keyword and hybrid retrieval by question type (embeddings only)
+//   npm run eval -- followups            rewrite each follow-up with the model and search with it (about 5 model calls)
 //   npm run eval -- answer               ask the questions with the model (uses the daily model quota)
 // Options: --only <dataset>  --set small|hard|all (retrieval and report: all; answer: small)
 //          --ids <id,id>  (answer mode: only those questions)
@@ -22,12 +23,13 @@ import { makePdf } from "../src/resumeMatch/pdf.testutil.js";
 import { withDiskCache } from "./cache.js";
 import { allDatasets, datasets, hardDatasets } from "./datasets/index.js";
 import { compareToBaseline, formatChange, regressions, settingsDifferences, type Baseline } from "./gate.js";
+import { createRewrite, isFollowUp } from "../src/docQa/rewrite.js";
 import { RETRIEVERS, retrieve, rowFor, summarizeByType, type ReportRow, type RetrieverName, type TypeSummary } from "./retrieval.js";
 import { rankChunks, reciprocalRank, retrievalOutcome, scoreAnswer, summarizeAnswers, summarizeRetrieval, type AnswerScore, cosine } from "./score.js";
 import type { EvalDataset, EvalQuestion } from "./types.js";
 
 const args = process.argv.slice(2);
-const mode = args[0] === "answer" ? "answer" : args[0] === "report" ? "report" : "retrieval";
+const mode = args[0] === "answer" ? "answer" : args[0] === "report" ? "report" : args[0] === "followups" ? "followups" : "retrieval";
 const flag = (name: string) => {
   const at = args.indexOf(`--${name}`);
   return at >= 0 ? args[at + 1] : undefined;
@@ -199,6 +201,43 @@ function compareWithBaseline(run: { options: { topK: number; candidates: number;
   if (worse.length > 0 || notComparable.length > 0) process.exitCode = 1;
 }
 
+// Each follow-up question searched three ways: as typed, rewritten by the model from the earlier turn, and
+// written to stand alone (the best a rewrite can do). Embeddings plus one small model call per follow-up.
+async function followupRun() {
+  const options = { topK: Number(flag("topk") ?? settings.topK), candidates: Number(flag("candidates") ?? 30), rrfK: Number(flag("rrfk") ?? 60), floor: Number(flag("floor") ?? settings.minSimilarity) };
+  const chunkChars = Number(flag("chunk") ?? settings.chunkChars);
+  const retriever: RetrieverName = (flag("retriever") as RetrieverName | undefined) ?? (settings.hybrid ? "hybrid" : "vector");
+  const rewrite = createRewrite(new ChatGoogleGenerativeAI({ apiKey: apiKey!, model: loadSettings().chat.model, temperature: 0, maxRetries: 0 }), { timeoutSeconds: settings.llmTimeoutSeconds });
+
+  console.log(`\nFollow-up eval (${retriever} retrieval, K ${options.topK}, floor ${options.floor})\n`);
+  const rows: { id: string; caught: boolean; asked: boolean; rewritten: boolean; standalone: boolean; text: string }[] = [];
+  let calls = 0;
+  for (const dataset of chosen) {
+    const questions = dataset.questions.filter((q) => q.type === "follow-up" && q.previous && q.standalone);
+    if (questions.length === 0) continue;
+    const chunks = await embeddedChunks(dataset, chunkChars);
+    for (const question of questions) {
+      let rewritten = question.question;
+      try {
+        if (calls > 0) await sleep(4000);
+        calls++;
+        rewritten = await rewrite([question.previous!], question.question);
+      } catch (error) {
+        if (isQuotaError(error)) throw error;
+        console.log(`  ${question.id}: the rewrite failed (${error instanceof Error ? error.name : "error"}); the original is used`);
+      }
+      const texts = [question.question, rewritten, question.standalone!];
+      const vectors = await embed(texts, "RETRIEVAL_QUERY");
+      const hit = (i: number) => retrievalOutcome(question, retrieve(retriever, chunks, vectors[i]!, texts[i]!, options).pages) === "hit";
+      rows.push({ id: question.id, caught: isFollowUp(question.question), asked: hit(0), rewritten: hit(1), standalone: hit(2), text: rewritten });
+    }
+  }
+  for (const r of rows) console.log(`${r.id.padEnd(10)} gate ${r.caught ? "yes" : "NO "} | as typed ${r.asked ? "hit " : "miss"} | rewritten ${r.rewritten ? "hit " : "miss"} | stand-alone ${r.standalone ? "hit " : "miss"} | "${r.text}"`);
+  const count = (pick: (r: (typeof rows)[number]) => boolean) => `${rows.filter(pick).length} of ${rows.length}`;
+  console.log(`\nhit at ${options.topK}: as typed ${count((r) => r.asked)}, rewritten ${count((r) => r.rewritten)}, stand-alone ${count((r) => r.standalone)}; the heuristic caught ${count((r) => r.caught)}`);
+  save("followups", { retriever, options, rows });
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function answerRun() {
@@ -213,6 +252,9 @@ async function answerRun() {
     { timeoutSeconds: settings.llmTimeoutSeconds, maxRetries: 0 },
   );
 
+  // A follow-up that comes with its earlier turn is rewritten first, as the service does (one more model call).
+  const rewriteModel = createRewrite(new ChatGoogleGenerativeAI({ apiKey: apiKey!, model: loadSettings().chat.model, temperature: 0, maxRetries: 0 }), { timeoutSeconds: settings.llmTimeoutSeconds });
+
   console.log(`\nAnswer eval: chunk ${chunkChars}, topK ${topK}, floor ${floor}, at most ${maxCalls} model calls\n`);
   const done: { question: EvalQuestion; answer: string; score: AnswerScore; seconds: number }[] = [];
   const notRun: string[] = [];
@@ -224,7 +266,19 @@ async function answerRun() {
     const queryVectors = await embed(dataset.questions.map((q) => q.question), "RETRIEVAL_QUERY");
     for (const [i, question] of dataset.questions.entries()) {
       if (ids && !ids.includes(question.id)) continue;
-      const relevant = filterRelevant(rankChunks(chunks, queryVectors[i]!, topK, 0).map((c) => ({ page: c.page, content: c.content, similarity: c.similarity })), floor);
+      let meaning: string | undefined;
+      let queryVector = queryVectors[i]!;
+      if (question.previous && !stopped && calls < maxCalls) {
+        try {
+          if (calls > 0) await sleep(4000);
+          calls++;
+          meaning = await rewriteModel([question.previous], question.question);
+          queryVector = (await embed([meaning], "RETRIEVAL_QUERY"))[0]!;
+        } catch (error) {
+          if (isQuotaError(error)) stopped = "the model's usage limit was reached";
+        }
+      }
+      const relevant = filterRelevant(rankChunks(chunks, queryVector, topK, 0).map((c) => ({ page: c.page, content: c.content, similarity: c.similarity })), floor);
       let answer = NOT_FOUND_ANSWER;
       const started = Date.now();
       if (relevant.length > 0) {
@@ -235,7 +289,7 @@ async function answerRun() {
         if (calls > 0) await sleep(5000);
         try {
           calls++;
-          answer = (await model(SYSTEM_PROMPT, buildUserMessage(question.question, relevant, looksHostile(relevant)))).trim();
+          answer = (await model(SYSTEM_PROMPT, buildUserMessage(question.question, relevant, looksHostile(relevant), meaning))).trim();
         } catch (error) {
           stopped = isQuotaError(error) ? "the model's usage limit was reached" : `a model call failed (${error instanceof Error ? error.message.slice(0, 80) : "unknown"})`;
           notRun.push(question.id);
@@ -263,4 +317,4 @@ function save(kind: string, data: unknown) {
   console.log(`\nSaved ${file}`);
 }
 
-await (mode === "answer" ? answerRun() : mode === "report" ? report() : retrievalSweep());
+await (mode === "answer" ? answerRun() : mode === "report" ? report() : mode === "followups" ? followupRun() : retrievalSweep());
