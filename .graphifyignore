@@ -1,0 +1,6 @@
+**/bin
+**/obj
+node_modules
+coverage
+services/assistant-node/evals/.cache
+services/assistant-node/evals/results
