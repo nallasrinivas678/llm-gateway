@@ -127,8 +127,8 @@ const questions: EvalQuestion[] = [
   q({ id: "manual-13", question: "Which tools do I need to install the pump?", type: "multi-page", goldPages: [4, 5], mustInclude: ["17 mm wrench", "torque wrench"] }),
   q({ id: "manual-14", question: "What should I do before the first start, and what do I watch afterwards?", type: "multi-page", goldPages: [8, 9], mustInclude: ["priming plug", "pressure gauge"] }),
   // Follow-ups.
-  q({ id: "manual-15", question: "And what should I do about it?", standalone: "What should I do about error code E-117?", type: "follow-up", goldPages: [codePage(16)], mustInclude: [REMEDIES[16 % 6]!] }),
-  q({ id: "manual-16", question: "What is the torque for that one?", standalone: "What is the torque for the shaft seal?", type: "follow-up", goldPages: [partPage(0)], mustInclude: [String(torque(0))] }),
+  q({ id: "manual-15", question: "And what should I do about it?", standalone: "What should I do about error code E-117?", previous: { question: "What does error code E-117 mean?", answer: `E-117 means ${errorMeaning(16)} (p. ${codePage(16)}).` }, type: "follow-up", goldPages: [codePage(16)], mustInclude: [REMEDIES[16 % 6]!] }),
+  q({ id: "manual-16", question: "What is the torque for that one?", standalone: "What is the torque for the shaft seal?", previous: { question: "Which part number is the shaft seal?", answer: `The shaft seal is part number ${partNumber(0)} (p. ${partPage(0)}).` }, type: "follow-up", goldPages: [partPage(0)], mustInclude: [String(torque(0))] }),
   // Unanswerable, near the topic of what the manual does say.
   q({ id: "manual-17", question: "What is the warranty period for the HX-300?", type: "unanswerable", nearTopic: true, goldPages: [], mustInclude: [] }),
   q({ id: "manual-18", question: "What noise level in decibels does the pump produce?", type: "unanswerable", nearTopic: true, goldPages: [], mustInclude: [] }),

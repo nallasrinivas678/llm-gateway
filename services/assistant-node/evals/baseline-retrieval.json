@@ -52,7 +52,7 @@
         "n": 5,
         "hit": 0.6,
         "inCandidates": 1,
-        "mrr": 0.20595238095238094,
+        "mrr": 0.37261904761904757,
         "wronglyRefused": 0,
         "standaloneHit": 1
       },
@@ -69,7 +69,7 @@
         "n": 71,
         "hit": 0.971830985915493,
         "inCandidates": 1,
-        "mrr": 0.9088698859825619,
+        "mrr": 0.9206069751844398,
         "wronglyRefused": 0
       },
       {
@@ -121,7 +121,7 @@
         "n": 5,
         "hit": 0.6,
         "inCandidates": 1,
-        "mrr": 0.20595238095238094,
+        "mrr": 0.37261904761904757,
         "wronglyRefused": 0,
         "standaloneHit": 1
       },
@@ -138,7 +138,7 @@
         "n": 39,
         "hit": 0.9487179487179487,
         "inCandidates": 1,
-        "mrr": 0.8597374847374849,
+        "mrr": 0.8811050061050062,
         "wronglyRefused": 0
       },
       {
@@ -190,7 +190,7 @@
         "n": 5,
         "hit": 0.6,
         "inCandidates": 0.8,
-        "mrr": 0.3433333333333333,
+        "mrr": 0.3583333333333333,
         "wronglyRefused": 0.2,
         "standaloneHit": 1
       },
@@ -207,7 +207,7 @@
         "n": 71,
         "hit": 0.971830985915493,
         "inCandidates": 0.9859154929577465,
-        "mrr": 0.9326291079812205,
+        "mrr": 0.9336854460093897,
         "wronglyRefused": 0.014084507042253521
       },
       {
@@ -259,7 +259,7 @@
         "n": 5,
         "hit": 0.6,
         "inCandidates": 0.8,
-        "mrr": 0.3433333333333333,
+        "mrr": 0.3583333333333333,
         "wronglyRefused": 0.2,
         "standaloneHit": 1
       },
@@ -276,7 +276,7 @@
         "n": 39,
         "hit": 0.9487179487179487,
         "inCandidates": 0.9743589743589743,
-        "mrr": 0.8901709401709402,
+        "mrr": 0.892094017094017,
         "wronglyRefused": 0.02564102564102564
       },
       {
@@ -326,9 +326,9 @@
       {
         "group": "follow-up",
         "n": 5,
-        "hit": 0.8,
+        "hit": 1,
         "inCandidates": 1,
-        "mrr": 0.2622222222222222,
+        "mrr": 0.33999999999999997,
         "wronglyRefused": 0,
         "standaloneHit": 1
       },
@@ -343,9 +343,9 @@
       {
         "group": "all answerable",
         "n": 71,
-        "hit": 0.9859154929577465,
+        "hit": 1,
         "inCandidates": 1,
-        "mrr": 0.9339593114241,
+        "mrr": 0.9394366197183097,
         "wronglyRefused": 0
       },
       {
@@ -395,9 +395,9 @@
       {
         "group": "follow-up",
         "n": 5,
-        "hit": 0.8,
+        "hit": 1,
         "inCandidates": 1,
-        "mrr": 0.2622222222222222,
+        "mrr": 0.33999999999999997,
         "wronglyRefused": 0,
         "standaloneHit": 1
       },
@@ -412,9 +412,9 @@
       {
         "group": "all answerable",
         "n": 39,
-        "hit": 0.9743589743589743,
+        "hit": 1,
         "inCandidates": 1,
-        "mrr": 0.8925925925925927,
+        "mrr": 0.9025641025641027,
         "wronglyRefused": 0
       },
       {

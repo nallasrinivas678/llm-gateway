@@ -17,6 +17,7 @@ import { createConnectService, type ConnectService } from "./google-oauth/connec
 import { createPgTokenStore } from "./google-tokens/pgTokenStore.js";
 import { createTokenService } from "./google-tokens/tokenService.js";
 import { createAnswer, createAskService } from "./docQa/ask.js";
+import { createRewrite } from "./docQa/rewrite.js";
 import { createEmbedder } from "./docQa/embeddings.js";
 import { createIngestService } from "./docQa/ingest.js";
 import type { DocServices } from "./docQa/routes.js";
@@ -89,7 +90,9 @@ function buildDocQa(config: Config): DocServices | undefined {
         new ChatGoogleGenerativeAI({ apiKey: GOOGLE_API_KEY, model: config.settings.chat.model, temperature: settings.temperature, maxRetries: 0 }),
         { timeoutSeconds: settings.llmTimeoutSeconds, maxRetries: settings.llmMaxRetries },
       ),
-      settings: { topK: settings.topK, minSimilarity: settings.minSimilarity, hybrid: settings.hybrid, candidates: settings.candidates, rrfK: settings.rrfK, recordAsks: settings.recordAsks },
+      settings: { topK: settings.topK, minSimilarity: settings.minSimilarity, hybrid: settings.hybrid, candidates: settings.candidates, rrfK: settings.rrfK, recordAsks: settings.recordAsks, rewriteFollowUps: settings.rewriteFollowUps },
+      // A rewrite that fails falls back to the question as asked, so it gets no retries (they only use quota).
+      rewrite: createRewrite(new ChatGoogleGenerativeAI({ apiKey: GOOGLE_API_KEY, model: config.settings.chat.model, temperature: 0, maxRetries: 0 }), { timeoutSeconds: settings.llmTimeoutSeconds }),
     }),
   };
 }

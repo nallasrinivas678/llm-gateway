@@ -19,6 +19,8 @@ export interface EvalQuestion {
   nearTopic?: boolean;
   // For a follow-up: the same question written so that it stands alone, as a rewrite step would send it.
   standalone?: string;
+  // For a follow-up: the question and answer just before it, which the rewrite step is given.
+  previous?: { question: string; answer: string };
 }
 
 export interface EvalDataset {

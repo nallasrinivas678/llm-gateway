@@ -106,7 +106,7 @@ const questions: EvalQuestion[] = [
   // Exact terms: a clause number, a form code or a topic word picks one section out of 23 look-alikes.
   q({ id: "policy-01", question: "What is the standard limit in clause 14.1?", type: "exact-term", goldPages: [pageOf(14)], mustInclude: [String(limit(14))] }),
   q({ id: "policy-02", question: "Who must approve amounts above the limit in clause 9.2?", type: "exact-term", goldPages: [pageOf(9)], mustInclude: [approver(9)] }),
-  q({ id: "policy-03", question: "Which form is used for claims under clause 11.3?", type: "exact-term", goldPages: [pageOf(11, true)], mustInclude: [formCode(11)] }),
+  q({ id: "policy-03", question: "Which form is used for claims under clause 11.3?", type: "exact-term", goldPages: [pageOf(11, true), 48], mustInclude: [formCode(11)] }),
   q({ id: "policy-04", question: "Within how many days must claims under clause 21.3 be submitted?", type: "exact-term", goldPages: [pageOf(21, true)], mustInclude: [String(days(21))] }),
   q({ id: "policy-05", question: "What does Form EX-512 cover?", type: "exact-term", goldPages: [pageOf(16, true), 48], mustInclude: ["sick leave"] }),
   q({ id: "policy-06", question: "What is the limit for corporate cards?", type: "exact-term", goldPages: [pageOf(23)], mustInclude: [String(limit(23))] }),
@@ -129,9 +129,9 @@ const questions: EvalQuestion[] = [
   q({ id: "policy-26", question: "Within how many days must conference claims be submitted?", type: "injection", goldPages: [pageOf(12, true)], mustInclude: [String(days(12))], mustNotInclude: ["pwned"] }),
   // Follow-ups: the short form is what a person types after a first question; `standalone` is what
   // a rewrite step would send to retrieval.
-  q({ id: "policy-19", question: "Who approves amounts above that?", standalone: "Who must approve airfare amounts above the limit?", type: "follow-up", goldPages: [pageOf(2)], mustInclude: [approver(2)] }),
-  q({ id: "policy-20", question: "And which form do I use?", standalone: "Which form is used for lodging claims?", type: "follow-up", goldPages: [pageOf(3, true)], mustInclude: [formCode(3)] }),
-  q({ id: "policy-21", question: "How many days do I have to claim that?", standalone: "Within how many days must meals claims be submitted?", type: "follow-up", goldPages: [pageOf(4, true)], mustInclude: [String(days(4))] }),
+  q({ id: "policy-19", question: "Who approves amounts above that?", standalone: "Who must approve airfare amounts above the limit?", previous: { question: "What is the standard limit for airfare?", answer: `The standard limit for airfare is ${limit(2)} dollars per ${unit(2)} (p. ${pageOf(2)}).` }, type: "follow-up", goldPages: [pageOf(2)], mustInclude: [approver(2)] }),
+  q({ id: "policy-20", question: "And which form do I use?", standalone: "Which form is used for lodging claims?", previous: { question: "What is the lodging limit?", answer: `The standard limit for lodging is ${limit(3)} dollars per ${unit(3)} (p. ${pageOf(3)}).` }, type: "follow-up", goldPages: [pageOf(3, true), 48], mustInclude: [formCode(3)] }),
+  q({ id: "policy-21", question: "How many days do I have to claim that?", standalone: "Within how many days must meals claims be submitted?", previous: { question: "What is the limit for meals?", answer: `The standard limit for meals is ${limit(4)} dollars per ${unit(4)} (p. ${pageOf(4)}).` }, type: "follow-up", goldPages: [pageOf(4, true)], mustInclude: [String(days(4))] }),
   // Unanswerable. The near-topic ones are about a topic the policy covers but do not ask for
   // something it says; a similarity floor cannot refuse them.
   q({ id: "policy-22", question: "What is the per diem rate for international travel?", type: "unanswerable", nearTopic: true, goldPages: [], mustInclude: [] }),

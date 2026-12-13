@@ -7,6 +7,8 @@ interface Call {
   op: "select" | "update" | "insert" | "delete";
   payload?: unknown;
   filters: Record<string, unknown>;
+  orders?: [string, boolean][];
+  limit?: number;
 }
 
 type Answer = { data: unknown; error: { code: string } | null };
@@ -26,6 +28,8 @@ function fakeSupabase(respond: (call: Call) => Answer, extra: Record<string, unk
         insert: (payload: unknown) => ((call.op = "insert"), (call.payload = payload), chain),
         delete: () => ((call.op = "delete"), chain),
         eq: (key: string, value: unknown) => ((call.filters[key] = value), chain),
+        order: (key: string, options: { ascending: boolean }) => ((call.orders = [...(call.orders ?? []), [key, options.ascending]]), chain),
+        limit: (n: number) => ((call.limit = n), chain),
         maybeSingle: run,
         then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => run().then(resolve, reject),
       };
@@ -160,6 +164,31 @@ describe("Supabase doc store", () => {
 
     const failing = fakeSupabase(() => ({ data: null, error: { code: "42P01" } }));
     await expect(createSupabaseDocStore(failing.client, "u1").recordAsk(record)).rejects.toThrow("Could not record the question (42P01)");
+  });
+
+  it("recentExchanges reads the newest messages of the document, and pairs each question with its answer, oldest first", async () => {
+    // Newest first, and within one time the answer comes first (a question and its answer are saved together).
+    const rows = [
+      { role: "assistant", content: "Sixty days." },
+      { role: "user", content: "How much notice?" },
+      { role: "assistant", content: "Pets are allowed." },
+      { role: "user", content: "Are pets allowed?" },
+    ];
+    const { client, calls } = fakeSupabase(() => ok(rows));
+    expect(await createSupabaseDocStore(client, "u1").recentExchanges("d1", 2)).toEqual([
+      { question: "Are pets allowed?", answer: "Pets are allowed." },
+      { question: "How much notice?", answer: "Sixty days." },
+    ]);
+    expect(calls[0]).toMatchObject({ table: "doc_messages", filters: { document_id: "d1" }, orders: [["created_at", false], ["role", true]], limit: 4 });
+  });
+
+  it("recentExchanges skips a lone message (the other half was cut off by the limit), and returns nothing for none", async () => {
+    // Newest first: the oldest question was cut off by the limit, so its answer is left on its own.
+    const cut = fakeSupabase(() => ok([{ role: "assistant", content: "New answer." }, { role: "user", content: "New question?" }, { role: "assistant", content: "Older answer." }]));
+    expect(await createSupabaseDocStore(cut.client, "u1").recentExchanges("d1", 2)).toEqual([{ question: "New question?", answer: "New answer." }]);
+    expect(await createSupabaseDocStore(fakeSupabase(() => ok([{ role: "assistant", content: "Only an answer." }])).client, "u1").recentExchanges("d1", 2)).toEqual([]);
+    expect(await createSupabaseDocStore(fakeSupabase(() => ok(null)).client, "u1").recentExchanges("d1", 2)).toEqual([]);
+    await expect(createSupabaseDocStore(fakeSupabase(() => bad).client, "u1").recentExchanges("d1", 2)).rejects.toThrow("Could not read the earlier questions (42501)");
   });
 
   it("saveExchange stores the question and the answer with its sources", async () => {

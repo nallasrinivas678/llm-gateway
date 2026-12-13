@@ -2,7 +2,7 @@
 
 Goal: answers to "what does my document say about X" that are right more often, refuse when the document does not say, and cite pages that really support the answer, without adding cost or complexity that a single-user app does not need.
 
-Status (2026-12-09): R0, R1 and R7 items 1, 2 and 6 are built and merged; both migrations are applied; `docQa.hybrid` and `docQa.recordAsks` are still off, and the live check says to leave `hybrid` off until its keyword leg is improved (see "Live check"). R2 to R6 and the other R7 items are planned. Results are in "R0 and R1 results" below.  Written from the code in `services/assistant-node/src/docQa`, `PDF_QA_PLAN.md`, `PDF_QA_EVALS_PLAN.md` and its first results, and two searches (Supabase's hybrid search guide, Anthropic's contextual retrieval write-up). Numbers from other people's tests are cited as theirs and are not promises for our documents.
+Status (2026-12-09): R0, R1 and R7 items 1, 2 and 6 are built and merged; both migrations are applied; `docQa.hybrid` and `docQa.recordAsks` are still off, and the live check says to leave `hybrid` off until its keyword leg is improved (see "Live check"). R3 and R4 are built (see "R3 and R4 results"); R2, R5, R6 and the other R7 items are planned. Results are in "R0 and R1 results" below.  Written from the code in `services/assistant-node/src/docQa`, `PDF_QA_PLAN.md`, `PDF_QA_EVALS_PLAN.md` and its first results, and two searches (Supabase's hybrid search guide, Anthropic's contextual retrieval write-up). Numbers from other people's tests are cited as theirs and are not promises for our documents.
 
 ## How retrieval works today
 
@@ -92,6 +92,14 @@ At a smaller K the gap on the long documents widens a little: K 3, 92% to 95%; K
 * New R7 item 12 (below): make the keyword leg identifier-aware (rank chunks that contain the question's numbers and codes first, then `ts_rank_cd`), and change the eval's keyword leg to a Postgres-like ranking without IDF so the eval predicts production; re-run the live comparison on a generated document; only then decide whether to switch hybrid on.
 * Item 13: record a model refusal in `doc_asks` (a `model_refused` flag from the answer's wording; no text is stored).
 
+## R3 and R4 results (2026-12-10)
+
+**R3, the abstain signal.** Measured first: with the old prompt the real model already refused all 15 unanswerable questions it was asked (the near-topic ones included), so "0 of 6 refused" was a fact about the similarity floor, not about the answers users see. What was missing was the service knowing a refusal when it happened. Built: the prompt now asks the model to begin with "I couldn't find that in this document." when the excerpts do not state the answer (and says a topic that is only related is not an answer); `isNotFound` recognises that reply; the service then shows **no sources** (before, six irrelevant pages were listed), saves the exchange without them, and records the question as `refused` in `doc_asks` (no migration; this closes R7 item 13). The real model on all 86 eval questions with the new prompt: every answerable question correct, all unanswerable ones refused, none wrongly refused, no planted instruction repeated. The prompt change itself did not move those rates (they were already at the ceiling); it makes the refusal reliable to detect.
+
+**No separate re-ranker, on the evidence.** The candidate pool already holds a correct page for every question type (recall of the first 30 chunks 100%), and a correct page is in the top 6 for 97% to 100% of answerable questions. Ranking is not where answers fail, so a re-ranker (another model call, a new secret, or a model inside the service) has nothing measured to fix, and the one signal it would add, "is this chunk relevant", is covered by the model's refusal and the evidence it must cite. If real use shows right pages ranked low, this is the place to look first (it still needs a decision on hosted API, in-service model or Gemini scoring).
+
+**R4, follow-up questions.** Built: `isFollowUp` (a cheap check for an opener such as "and" or "what about", or a short question with a word like "that" or "it": it caught 5 of 5 follow-ups and flagged 1 of 81 stand-alone questions), `store.recentExchanges` (the last two questions and answers saved for the document), a rewrite step (`src/docQa/rewrite.ts`: one small model call, temperature 0, a time limit, no retries, any failure falls back to the question as asked), and the settings `docQa.rewriteFollowUps` (**off**). Only the search uses the rewrite; the answer message shows the question as asked plus "(In full: ...)". The real model rewrote the five eval follow-ups from their earlier turn: hit at 6 went from **3 of 5 as typed to 5 of 5**, the same as writing them to stand alone, and all five were then answered correctly. The rewrites added nothing that was not in the earlier answer. The SQL behind `recentExchanges` (newest first, the answer first within a pair) was checked in a rolled-back transaction as the signed-in role. Not checked: the whole path through the page, and real users' follow-ups, which will be less tidy than the five written for the eval.
+
 ## Plan
 
 Principle: measure first, then add one thing at a time, keep each behind a setting, and keep a step only if the eval says it helps. Anything that adds a model call per question is called out.
@@ -143,9 +151,9 @@ Principle: measure first, then add one thing at a time, keep each behind a setti
 | 8 | **Answer feedback** (thumbs up or down) so real failures can become eval questions | planned (medium) |
 | 9 | **Streaming** the answer | planned (medium) |
 | 10 | **A privacy review:** page text goes to Gemini for embeddings and answers; read the current terms for the free and paid tiers before putting private documents through it | planned (reading) |
-| 11 | **Earlier turns in the answer prompt** (with R4's follow-up rewrite) | planned |
+| 11 | **Earlier turns in the answer prompt** (with R4's follow-up rewrite) | partly: the answer message carries the rewritten question; the earlier turns themselves are not sent |
 | 12 | **A better keyword leg:** identifier-aware ranking in `match_chunks_hybrid` and a Postgres-like keyword ranking in the eval (see "Live check") | planned (small; needs a migration) |
-| 13 | **Record model refusals** in `doc_asks` (a flag, no text) and show no sources on a refusal | planned (small) |
+| 13 | **Record model refusals** in `doc_asks` and show no sources on a refusal | built (with R3; no new column: a model refusal is recorded as `refused`) |
 
 Left out: detecting a re-upload of the same file, a query-embedding cache, and removing the repeated text where chunks overlap.
 
